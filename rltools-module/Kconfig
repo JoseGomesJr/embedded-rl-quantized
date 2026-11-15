@@ -1,0 +1,17 @@
+# Ponto de entrada Kconfig deste módulo (ver zephyr/module.yml).
+# Aparece em: Modules > rltools
+
+config RLTOOLS
+	bool "RLtools deep RL inference library"
+	depends on CPP
+	select REQUIRES_FULL_LIBCPP
+	help
+	  Acrescenta o diretório include/ do RLtools ao caminho de include.
+
+	  RLtools é header-only e sem dependências: este módulo não compila
+	  nenhum objeto. REQUIRES_FULL_LIBCPP é obrigatório porque
+	  rl_tools/math/operations_arm.h inclui <cmath>, ausente do
+	  MINIMAL_LIBCPP.
+
+	  Lembre de selecionar também um C++17 (CONFIG_STD_CPP17) e uma libc
+	  completa (CONFIG_PICOLIBC ou CONFIG_NEWLIB_LIBC).

@@ -1,0 +1,5 @@
+# Extensão da placa upstream (zephyr/boards/weact/mini_stm32h743).
+# Sem `variants:` -- serve apenas para que o board.cmake ao lado seja incluído
+# junto com o original, acrescentando o runner openocd (ST-Link).
+board:
+  extend: mini_stm32h743

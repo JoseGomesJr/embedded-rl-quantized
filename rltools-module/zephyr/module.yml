@@ -1,0 +1,5 @@
+# Módulo Zephyr que expõe a biblioteca RLtools (header-only) ao build system.
+name: rltools
+build:
+  cmake: .
+  kconfig: Kconfig
