@@ -13,6 +13,8 @@ de validação.
 - **Dev A — quantização:** quantiza os pesos, emite os checkpoints e implementa o tipo e o kernel W8A32 no RLtools.
 - **Dev B — ambiente de validação:** mede o impacto de qualquer política (controle, execução e memória). Começa pela float; depois roda o mesmo fluxo nas políticas do Dev A.
 
+**Como cada tarefa foi feita (teoria e implementação):** [`IMPLEMENTACAO.md`](IMPLEMENTACAO.md).
+
 **Política:** ator TD3 `td3_s0` ([`app/src/checkpoint.h`](../../app/src/checkpoint.h)), MLP
 8→32→32→1 (FAST_TANH, FAST_TANH, TANH) + `td3_sampling` (clamp). 1312 pesos e 65 bias.
 
@@ -56,14 +58,16 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 
 ### #2 Quantizador e emissor — `dev-a` `quantizacao` `marco` (S2a)
 `ptq/w8a32.py`, sobre o `load_checkpoint` do `ptq/weights.py`.
-- [ ] quantização por linha e por tensor, com bits b ∈ {8, 6, 4} (q em [−(2^{b−1}−1), 2^{b−1}−1], guardado em int8)
-- [ ] `--emit-deq`: gera os artefatos `deq_b{8,6,4}_{row,tensor}` (o `checkpoint.h` com W = s·q) e o artefato `float` (cópia da origem), cada um com o seu `artefato.json`
-- [ ] `--emit`: gera o artefato `w8a32_b8_row` por transformação de texto do `checkpoint.h` ([contrato §4](../CONTRATO.md#4-formato-do-checkpointh))
-- [ ] pytest:
+- [x] quantização por linha e por tensor, com bits b ∈ {8, 6, 4} (q em [−(2^{b−1}−1), 2^{b−1}−1], guardado em int8)
+- [x] `--emit-deq`: gera os artefatos `deq_b{8,6,4}_{row,tensor}` (o `checkpoint.h` com W = s·q) e o artefato `float` (cópia da origem), cada um com o seu `artefato.json`
+- [x] `--emit`: gera o artefato `w8a32_b8_row` por transformação de texto do `checkpoint.h` ([contrato §4](../CONTRATO.md#4-formato-do-checkpointh))
+- [x] pytest:
   - \|W − s·q\| ≤ s/2 em todo elemento;
   - o `_deq.h` relido com `load_checkpoint` devolve s·q;
   - `weights.forward` no `_deq.h` difere do float só pelo erro de quantização;
   - o `checkpoint.h` do `w8a32_b8_row` relido devolve os mesmos q e s
+- [x] refinamento `gptq_bc` (GPTQ + bias correction, [contrato §5](../CONTRATO.md#5-esquema-de-quantização)), calibrado nas seeds 30000–30009: artefatos `deq_b{8,6,4}_row_gptq` e `w8a32_b8_row_gptq`; o método `max` continua como linha de base
+- [x] pytest do refinamento: o GPTQ + BC erra menos na saída de cada camada que o `max`; a bias correction zera o erro médio nas entradas de calibração
 
 **Depende:** #1. **Desbloqueia:** #8 (as variantes `_deq` já são avaliáveis), #9.
 
@@ -79,7 +83,7 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 `nn/layers/dense/operations_w8a32.h` (novo).
 - [ ] dois overloads com o mesmo corpo: `DEVICE&` genérico e `devices::arm::OPT&`, ambos para `LayerForward` com `QuantizedW8A32`
 - [ ] corpo = laço do `opt.h` (mesma ordem, desenrolado 4×, sem intrínsecas) com `acc += (float)q · x`, depois `acc = acc · scale[r] + bias[r]` e a mesma ativação
-- [ ] **oráculo (H2):** `rlt::evaluate` do `w8a32_b8_row` contra o `opt.h` no `deq_b8_row`, max \|Δ\| ≤ 1e-5, com `DefaultCPU` e com `-DHOST_ARM_OPT -ffast-math`, nas obs do `reference.h` e em 1000 obs aleatórias
+- [ ] **oráculo (H2):** `rlt::evaluate` de cada `w8a32_*` contra o `opt.h` no `deq` do mesmo método (`w8a32_b8_row` × `deq_b8_row`, `w8a32_b8_row_gptq` × `deq_b8_row_gptq`), max \|Δ\| ≤ 1e-5, com `DefaultCPU` e com `-DHOST_ARM_OPT -ffast-math`, nas obs do `reference.h` e em 1000 obs aleatórias
 
 **Depende:** #3.
 
@@ -110,8 +114,8 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 
 ### #8 Impacto no controle do W8A32 — `dev-b` `validacao` `marco` (S3)
 Feito sobre as variantes `_deq` do #2: é exato e não depende do kernel.
-- [ ] #6 nos 6 artefatos `deq_b{8,6,4}_{row,tensor}`
-- [ ] tabela no `RESULTADOS.md`: onde o controle quebra
+- [ ] #6 nos 9 artefatos `deq_b{8,6,4}_{row,tensor}` e `deq_b{8,6,4}_row_gptq`
+- [ ] tabela no `RESULTADOS.md`: onde o controle quebra, e o que o `gptq_bc` muda em relação ao `max`
 
 **Aceite S3:** 8 bits por linha com Δsucesso ≤ 2 p.p. e Δretorno ≤ 2 % contra o float (piso de
 ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Depende:** #2, #6.
@@ -132,7 +136,7 @@ ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Depende:** #2, #6.
 **Depende:** #9.
 
 ### #11 Mesmo fluxo na política W8A32 — `dev-b` `validacao`
-- [ ] #6 com o kernel real (`w8a32_b8_row`): mesma taxa de sucesso do `deq_b8_row` e retorno dentro de 0,5 %
+- [ ] #6 com o kernel real (`w8a32_b8_row` e `w8a32_b8_row_gptq`): mesma taxa de sucesso do `deq` do mesmo método e retorno dentro de 0,5 %
 - [ ] #7 (referência), #9 (self-test em H2, Z1 e Z2) e #10 (ciclos, jitter e memória)
 
 **Depende:** #5, #8, #9, #10.

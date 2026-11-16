@@ -19,6 +19,7 @@ RLtools**. O W8A8 é trabalho futuro.
 | Documento | Para quê |
 |---|---|
 | [`quantizacao/w8a32/README.md`](quantizacao/w8a32/README.md) | **plano operacional**: atividades #1–#12, Dev A × Dev B |
+| [`quantizacao/w8a32/IMPLEMENTACAO.md`](quantizacao/w8a32/IMPLEMENTACAO.md) | **diário técnico**: por tarefa, a teoria, o que foi feito e como conferir |
 | [`quantizacao/CONTRATO.md`](quantizacao/CONTRATO.md) | o que o Dev A entrega e o Dev B consome: artefatos, formato do header, critérios. **Fonte de verdade** para ids, nomes e limiares |
 | [`quantizacao/w8a8/`](quantizacao/w8a8/) | W8A8 (futuro) e `ESFORCO.md` (por que o W8A32 veio antes) |
 | `quantizacao/README.md`, `KERNEL-PROPRIO.md`, `ATIVIDADES-*.md` | estudos anteriores (o caminho CMSIS-NN foi **abandonado**; servem só de referência) |
@@ -50,7 +51,8 @@ RLtools**. O W8A8 é trabalho futuro.
 ```
 embedded-rl-quantized/       (manifest west; topdir = diretório pai)
 ├── rl-tools/                SUBMÓDULO: fork JoseGomesJr/rl-tools @ b32d9985
-├── quantizacao/             plano, contrato, ptq/ (weights.py: lê checkpoint.h e faz o forward float)
+├── quantizacao/             plano, contrato, ptq/ (weights.py: lê checkpoint.h e faz o forward float;
+│                            w8a32.py: quantiza e emite os artefatos), artefatos/<id>/
 ├── sim/balancer/            BalancerEnv, evaluate.py (CheckpointPolicy), train_td3.py, tools/policy_lib.cpp
 │   └── out/td3_s0/          run de origem (checkpoint.h, reference.h, eval.json)
 ├── app/                     firmware Zephyr = bancada de teste (self-test; harness de ciclos virá no #10)
@@ -61,7 +63,7 @@ embedded-rl-quantized/       (manifest west; topdir = diretório pai)
 ```
 
 Artefatos de política (contrato §2): `quantizacao/artefatos/<id>/{checkpoint.h, artefato.json, reference.h}`,
-com ids `float`, `deq_b{8,6,4}_{row,tensor}` e `w8a32_b8_row`. Resultados em `quantizacao/resultados/` e
+com ids `float`, `deq_b{8,6,4}_{row,tensor}`, `deq_b{8,6,4}_row_gptq` e `w8a32_b8_row[_gptq]` (`_gptq` = GPTQ + bias correction). Resultados em `quantizacao/resultados/` e
 `quantizacao/RESULTADOS.md`.
 
 ## Comandos
@@ -70,6 +72,7 @@ com ids `float`, `deq_b{8,6,4}_{row,tensor}` e `w8a32_b8_row`. Resultados em `qu
 # Python (da raiz do repo; venv com sim/balancer/requirements.txt + pytest)
 python -m pytest quantizacao/ptq sim/balancer/tests
 python quantizacao/ptq/weights.py [--evaluate]          # forward NumPy × reference.h (e V4 float)
+python quantizacao/ptq/w8a32.py [--emit-deq] [--emit]   # sem flag: tabela de erro; com flags: regera os artefatos
 cd sim/balancer && python evaluate.py --controller td3 --checkpoint out/td3_s0/checkpoint.h
 
 # host-selftest (da raiz)
@@ -126,6 +129,6 @@ sem SIMD: W8A32 igual ou pior que float (`LDRSB` + `VCVT` antes da FMA). Isso ta
 ## Convenções
 
 - **Planos e READMEs de atividades:** formato de issue do GitHub (título, labels, checklist, aceite, dependências). **Sem horas nem datas** no README de atividades; estimativas ficam em documentos à parte.
-- **Seeds:** avaliação 10000+, referência 20000, calibração (W8A8) 30000+. Nunca misturar.
+- **Seeds:** avaliação 10000+, referência 20000, calibração (`gptq_bc` do W8A32 e W8A8) 30000+. Nunca misturar.
 - **Mudanças no contrato:** precisam ser avisadas ao outro dev e obrigam a regerar os artefatos e referências afetados.
 - **Prazo da etapa:** 09/12/2026, com dois devs.
