@@ -63,7 +63,7 @@ embedded-rl-quantized/       (manifest west; topdir = diretório pai)
 ```
 
 Artefatos de política (contrato §2): `quantizacao/artefatos/<id>/{checkpoint.h, artefato.json, reference.h}`,
-com ids `float`, `deq_b{8,6,4}_{row,tensor}`, `deq_b{8,6,4}_row_gptq` e `w8a32_b8_row[_gptq]` (`_gptq` = GPTQ + bias correction). Resultados em `quantizacao/resultados/` e
+com ids `float`, `deq_b8_{row,tensor}`, `deq_b8_row_gptq` e `w8a32_b8_row[_gptq]` (`_gptq` = GPTQ + bias correction). Resultados em `quantizacao/resultados/` e
 `quantizacao/RESULTADOS.md`.
 
 ## Comandos

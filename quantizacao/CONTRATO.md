@@ -36,12 +36,12 @@ Os artefatos são versionados no git (são headers pequenos). Os `.so` gerados d
 | `id` | Tipo | Kernel | Para quê |
 |---|---|---|---|
 | `float` | `float` | `opt.h` | linha de base |
-| `deq_b{8,6,4}_{row,tensor}` | `deq` | `opt.h` | método `max`: impacto no controle, exato e sem kernel (#8): W = s·q em float |
-| `deq_b{8,6,4}_row_gptq` | `deq` | `opt.h` | método `gptq_bc` (GPTQ + bias correction, §5) |
+| `deq_b8_{row,tensor}` | `deq` | `opt.h` | método `max`: impacto no controle, exato e sem kernel (#8): W = s·q em float |
+| `deq_b8_row_gptq` | `deq` | `opt.h` | método `gptq_bc` (GPTQ + bias correction, §5) |
 | `w8a32_b8_row` | `w8a32` | `operations_w8a32.h` | a política quantizada de verdade (#11), método `max` |
 | `w8a32_b8_row_gptq` | `w8a32` | `operations_w8a32.h` | idem, método `gptq_bc` |
 
-São 9 variantes `deq` e 2 `w8a32`. O sufixo `_gptq` sempre quer dizer GPTQ **e** bias correction. O
+São 3 variantes `deq` e 2 `w8a32`, todas em int8 (o que vai para a placa). O sufixo `_gptq` sempre quer dizer GPTQ **e** bias correction. O
 kernel é o mesmo para as duas `w8a32_*`: muda só o conteúdo de `q`, `s` e dos bias.
 
 ## 3. Manifesto `artefato.json`
@@ -98,7 +98,7 @@ Partindo do `checkpoint.h` de origem:
 
 ## 5. Esquema de quantização
 
-Para cada camada densa, com bits b e $Q = 2^{b-1} - 1$:
+Para cada camada densa, em int8, com $Q = 127$ (faixa restrita $[-127, 127]$, sem o −128):
 
 - **Por linha (`row`):** $s_r = \max_c |W_{rc}| / Q$. **Por tensor (`tensor`):** $s_r = \max_{r,c} |W_{rc}| / Q$, igual para todas as linhas.
 - $q_{rc} = \mathrm{clip}(\mathrm{rint}(W_{rc} / s_r), -Q, Q)$, com `np.rint` (meio para o par), em float64; o resultado é guardado em int8.

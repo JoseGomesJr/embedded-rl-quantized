@@ -25,9 +25,10 @@ Na política `td3_s0` (MLP 8 → 32 → 32 → 1) só os 1312 pesos mudam. Os 65
 | Bias | 65 × 4 B = 260 B | 260 B |
 | **Total** | **5508 B** | **1832 B** (≈ 3×) |
 
-O ganho é de **memória**. Em latência, o Cortex-M7 provavelmente não ganha nada. A FPU faz a FMA
-float em um ciclo. Com int8, cada peso precisa ainda de um `LDRSB` (carrega o byte com sinal) e de um
-`VCVT` (converte para float) antes da FMA. Medir isso também é resultado da pesquisa.
+O ganho é de **memória**. O efeito na latência do Cortex-M7 será medido no #10/#11; qualquer que
+seja, também é resultado da pesquisa. Num modelo pequeno como este, o kernel pesa pouco no tempo
+total: no TensorFlow Lite Micro, o CMSIS-NN acelera mais de 4× um modelo de visão, mas só 25 % o
+Hotword, *"because less time goes to the kernel calculations"* (David et al., MLSys 2021, §5.2).
 
 ### Mapa dos arquivos
 
@@ -43,7 +44,7 @@ float em um ciclo. Com int8, cada peso precisa ainda de um `LDRSB` (carrega o by
 ### Glossário
 
 - **Escala (`s`):** o passo da grade de quantização. O peso real é aproximado por `s · q`.
-- **`Q`:** o maior inteiro usado, `Q = 2^(b−1) − 1`. Para b = 8, 6 e 4: 127, 31 e 7.
+- **`Q`:** o maior inteiro usado, `Q = 2^(b−1) − 1 = 127` em int8 (b = 8), o único caso do projeto.
 - **Por linha (`row`) / por tensor (`tensor`):** uma escala por neurônio de saída, ou uma só para a
   matriz inteira.
 - **`deq` (fake quant):** checkpoint float cujos pesos já são `s · q`. É o modelo quantizado rodando
@@ -67,7 +68,7 @@ nada. Os int8 e as escalas emitidos **são a definição** do modelo quantizado.
 
 Saem dois tipos de artefato:
 
-1. **`deq_b{8,6,4}_{row,tensor}`:** o modelo quantizado expresso em float (W = s·q). Roda no kernel
+1. **`deq_b8_{row,tensor}`:** o modelo quantizado expresso em float (W = s·q). Roda no kernel
    float que já existe, então o Dev B consegue medir o impacto no controle (#8) antes de o kernel
    W8A32 existir.
 2. **`w8a32_b8_row`:** o modelo de verdade, com pesos `int8_t` e escalas. Só compila depois do
@@ -78,65 +79,93 @@ políticas pelo mesmo caminho.
 
 ### Teoria
 
-#### De onde vem a conta: técnica e referências
+#### De onde vem a conta: o que os frameworks fazem e o que fazemos
 
-A técnica usada é a **quantização pós-treino (PTQ) uniforme simétrica dos pesos, por canal de saída,
-com calibração por máximo**. A NVIDIA a chama de *scale quantization* com *max calibration*; outros
-textos usam *symmetric per-channel absmax*. Não foi inventada aqui. A fórmula deste projeto é,
-termo a termo, a recomendação para pesos int8 de:
+A técnica do método `max` é a **quantização pós-treino (PTQ) uniforme simétrica dos pesos, em int8
+restrito a [−127, 127], com a faixa pelo máximo e uma escala por canal de saída**. Ela não foi
+inventada aqui: **é o esquema de pesos int8 do LiteRT (o antigo TensorFlow Lite) e do PyTorch.**
+Por isso a conta é fundamentada pelos frameworks, e os artigos ficam para o que é próprio desta
+metodologia (GPTQ + bias correction e a calibração, seção #2b).
 
-> **Wu, H.; Judd, P.; Zhang, X.; Isaev, M.; Micikevicius, P.** *Integer Quantization for Deep
-> Learning Inference: Principles and Empirical Evaluation.* NVIDIA, arXiv:2004.09602, 2020.
+Fontes (documentação e código conferidos em 18/11/2026):
+- **LiteRT:** a especificação de quantização int8 e a página de PTQ; no código do TensorFlow, a
+  `PortableSymmetricQuantizeFloats` (`portable_tensor_utils.cc`) e o `TfLiteRound` (`cppmath.h`);
+- **PyTorch:** `torch/ao/quantization/observer.py` e `qconfig.py`, e o `quantize_val` de
+  `AffineQuantizerBase.cpp`; no torchao, o `Int8WeightOnlyConfig` (`quant_api.py`);
+- **com revisão por pares,** o survey de Hasanpour, Fafoutis e Roveri (IEEE AIoT 2025), que compara
+  a quantização de 12 ferramentas (TFLite, PyTorch, ONNX Runtime, entre outras), e o survey de Li et
+  al. (IJCNN 2024), para a teoria.
 
-O "Recommended Workflow" desse artigo (§6) diz, para os pesos:
-- *"Use scale quantization with per-column/per-channel granularity"*;
-- *"Use a symmetric integer range for quantization [-127, 127] and max calibration"*.
+| Peça | LiteRT | PyTorch | Neste projeto |
+|---|---|---|---|
+| Quantizador | uniforme, `real = (q − z)·s` | uniforme | `Ŵ = s·q` (Li 2024 §II-A Eq. 1; Hasanpour §III Eq. 1–2) |
+| Zero-point dos pesos | *"Weights are symmetric: forced to have zero-point equal to 0"* | `per_channel_symmetric` (x86/fbgemm), `per_tensor_symmetric` (qnnpack) | `Z = 0` |
+| Granularidade | `FULLY_CONNECTED`: pesos *"per-axis (dim = 0)"*, uma escala por neurônio de saída | por canal (x86/fbgemm); torchao `PerRow()` | por linha (por tensor como comparação) |
+| Faixa | `[-127, 127]`, sem o −128 | `qint8`; `[−127, 127]` nas variantes `..._range_neg_127_to_127` | `[−127, 127]` |
+| Escala | `range / 127`, `range = max(\|min\|, \|max\|)` (`kScale = 127`) | `max(\|min\|, max) / ((qmax − qmin)/2)` = `/127` na faixa restrita | `max\|W\| / 127` |
+| Tensor/linha toda zero | escala 1, `q = 0` | escala 1,0 | `s = 1`, `q = 0` |
+| Arredondamento | `std::round` (empate para longe do zero) | `std::nearbyint` (empate para o par) | `np.rint` (empate para o par) |
+| Ativações | int8 assimétricas por tensor | `quint8` assimétricas por tensor | float (é o A32) |
+| Bias | int32, escala `s_in·s_w`, `z = 0` | int32 | float |
 
-Onde está cada peça da conta:
+O Hasanpour (§VI) resume o padrão: 8 bits é *"the industry standard"*, e *"a common pattern is to
+quantize weights symmetrically and activations asymmetrically"*. Sobre o bias: *"biases are often
+left in higher precision formats such as int32 or float32"*.
 
-| Peça da conta | Neste projeto | Fonte (conferida no fonte LaTeX dos artigos) |
-|---|---|---|
-| Grade uniforme, `W ≈ s·q` (*uniform quantization*) | `dequantize` | Nagel et al. 2021, §2.2 *Uniform affine quantization*; Jacob et al. 2018 (o esquema afim `r = S(q − Z)`, base do TFLite) |
-| Simétrica, sem zero-point (`z = 0`) | `quantize` | Nagel et al. 2021, §2.2.1 *Symmetric uniform quantization* e §2.4.1 (*"symmetric weight quantization [...] avoids the additional data-dependent term"*); Wu et al. 2020, §3.1.2 *Scale Quantization* |
-| `Q = 2^(b−1) − 1`, faixa `[−127, 127]` sem o −128 | `Q = 2 ** (bits - 1) - 1` e `np.clip(..., -Q, Q)` | Wu et al. 2020, §3.1.2, Eq. 7: `clip(round(s·x), −2^(b−1)+1, 2^(b−1)−1)`; o texto justifica: *"opting not to use the value -128 in favor of symmetry"* |
-| Escala a partir do máximo, `s = max\|W\| / Q` (*max calibration*) | `m / Q` | Wu et al. 2020, §3.1.2, Eq. 6, e §3.4 *Calibration* (*"Max: use the maximum absolute value"*); Nagel et al. 2021, §3.1 *Min-max*: *"This leads to no clipping error"* |
-| Uma escala por linha (*per-channel*, por canal de saída) | `gran="row"` | Wu et al. 2020, §3.2 (para `Y = XWᵀ`, a granularidade é *per-row*) e §4.1 (int8 só nos pesos, per-channel + max preserva a acurácia); Nagel et al. 2021, §2.2.3 e §2.4.2; Krishnamoorthi 2018 |
-| Desquantizar: `Ŵ = s·q` | `dequantize` | Nagel et al. 2021, §2.2.1 (`x̂ = s·x_int`); Wu et al. 2020, Eq. 8 |
-| A escala sai da soma: `y = s·Σ q·x + b` | kernel do #4 | Nagel et al. 2021, §2.1, equação do acumulador quantizado; §2.4.2: *"per-channel weight quantization can be implemented [...] without requiring rescaling"* |
-| Erro ≤ s/2 e variância s²/12 | `test_max_erro_meio_passo` | Bennett 1948 (modelo do ruído de quantização uniforme) |
+**Conferido nos pesos da `td3_s0`.** A receita do `PortableSymmetricQuantizeFloats`, refeita em NumPy
+(float32, `std::round`, clip ±127), dá **as mesmas escalas e os mesmos 2624 inteiros** que o
+`quantize`, por linha e por tensor (`test_max_igual_litert`). O empate diferente (`std::round` ×
+`rint`) só mudaria um peso com `W/s` exatamente em x,5, e isso não acontece nestes pesos.
 
-**Diferenças de notação, para não confundir na leitura:**
-- **Escala:** o Wu define `s = (2^(b−1)−1)/α`, o **inverso** da nossa (`x_q = round(s·x)`, multiplicando). Aqui, como no Nagel, `s` é o **passo** (`q = round(W/s)`, dividindo). Com `α = max|W|`, as duas dão os mesmos inteiros.
-- **Faixa com sinal:** a do Nagel vai até `−2^(b−1)` (inclui o −128). Aqui seguimos o Wu, que a restringe a `[−Q, Q]`.
-- **Arredondamento:** os dois artigos usam "round to nearest" sem fixar o empate. Aqui o empate é **meio para o par** (`np.rint`, o modo padrão do IEEE 754, *roundTiesToEven*).
+A especificação do LiteRT remete a Jacob et al. (CVPR 2018, arXiv:1712.05877) para a aritmética.
+O Jacob fica nas referências como **a origem do esquema**: é dele a escala que sai da soma
+(`M = S1·S2/S3`, §2.2, Eq. 3–5), que o kernel do #4 também usa.
 
-**O que é deste projeto, e não dos artigos:**
-- calcular o `q` com o `s` já arredondado para float32;
-- linha toda zero → `s = 1`;
-- usar o modelo dequantizado em float (`deq`) como oráculo exato do kernel.
+**W8A32 é quantização só dos pesos.** O torchao tem exatamente esse modo: o `Int8WeightOnlyConfig`
+aplica *"int8 weight-only symmetric per-channel quantization to linear layers"*, com as ativações em
+precisão cheia. O Hasanpour (§V-C) descreve o equivalente no PyTorch, *"dynamic PTQ (weights-only
+quantization with float activations […])"*. O ganho é de **memória**, não de aritmética inteira. A
+aritmética inteira (ativações int8, bias int32) é o W8A8, o *full integer* do LiteRT.
 
-O `deq` é a mesma ideia da *quantization simulation* / *fake quantization* (Nagel et al. 2021, §2.3;
-Wu et al. 2020, §5.2), aqui usada para validar o kernel, e não para treinar.
+**O que é deste projeto, e não dos frameworks:**
+- usar o modelo desquantizado em float (`deq`) como oráculo exato do kernel. O `deq` é a
+  quantização simulada (*fake quantization*, Hasanpour §III), e medir o controle com ele é o que o
+  QuaRL (§3.2) faz;
+- calcular o `q` em float64 com o `s` já arredondado para float32 (o resultado é o mesmo do LiteRT,
+  como conferido acima);
+- o método `gptq_bc` (seção #2b): GPTQ seguido de bias correction, calibrados com entradas do modelo
+  float. Nenhum framework faz isso no fluxo padrão; as fontes são os artigos (GPTQ §4; Nagel 2019
+  §4.2; OBQ §2). A combinação é contribuição deste projeto, sustentada pelos resultados do #2b.
 
-**Por que essa técnica e não outra.** Ela é a mais simples que os artigos mostram funcionar para
-pesos int8:
-- **Calibrações alternativas** (percentil, entropia, MSE) cortam extremos para ganhar resolução. O
-  Nagel (§3.1) mostra que, com muitos bits, elas empatam com o min-max (*"mostly on par"*) e só
-  ganham em bits baixos.
+**Por que essa técnica e não outra.** É a que os frameworks usam para pesos int8, e é a mais simples
+que funciona:
+- **Em RL,** a PTQ int8 simples preserva o retorno da política na maioria dos casos avaliados por
+  Krishnan et al. (QuaRL, TMLR 2022) e por Ferraro et al. (2022). O QuaRL (§3.2, Tab. 2) é o caso
+  mais próximo deste:
+  - quantiza políticas treinadas em fp32, inclusive MLPs de duas camadas ocultas (64) com DDPG, o
+    antecessor do TD3, nos ambientes do Gym;
+  - mede o erro como aqui no `deq`: quantiza e desquantiza (*"quantize them [...] and dequantization
+    them to simulate quantization error"*);
+  - reporta erro relativo médio de 2–5 % no retorno em int8 e fp16, com perdas maiores em casos
+    isolados (DQN no Breakout: 214 → 78);
+  - difere do esquema daqui em dois pontos: uma escala por tensor nas MLPs (por canal só nas
+    convoluções) e ativações também quantizadas.
+- **Em 8 bits,** a PTQ por min-max mantém *"commendable performance"* (Li 2024, §III-B); as técnicas
+  de recuperação pesam mais em poucos bits.
 - **Técnicas de refinamento** (bias correction, GPTQ) só entram depois de um diagnóstico: ver a
   seção #2b. A QAT está fora do escopo (decisão 7 do `CLAUDE.md`).
 
-Ficar no método base mantém a pergunta da pesquisa limpa: o efeito medido é o da quantização
-padrão, não de um truque de recuperação.
+Ficar no método dos frameworks mantém a pergunta da pesquisa limpa: o efeito medido é o da
+quantização padrão, não de um truque de recuperação.
 
 As referências completas estão no fim deste documento.
 
 #### Quantização simétrica uniforme
 
-Para uma matriz de pesos `W` com `OUT` linhas (neurônios de saída) e `IN` colunas, e com b bits:
+Para uma matriz de pesos `W` com `OUT` linhas (neurônios de saída) e `IN` colunas, em int8:
 
 ```
-Q      = 2^(b−1) − 1                          (127 para 8 bits)
+Q      = 2^(8−1) − 1 = 127
 s_r    = max_c |W_rc| / Q                     (escala da linha r)
 q_rc   = clip(rint(W_rc / s_r), −Q, Q)        (inteiro guardado em int8)
 W_rc  ≈ s_r · q_rc
@@ -147,7 +176,9 @@ maior |W| da linha cai exatamente em ±Q.
 
 **Por que simétrica, sem zero-point.** Na quantização assimétrica, `W ≈ s·(q − z)`, e o `z` desloca
 a grade para cobrir uma faixa não centrada. Pesos treinados são centrados em zero, então o `z` não
-compra quase nada e custa um termo de correção no kernel. Sem ele, a conta da camada fica:
+compra quase nada e custa um termo de correção no kernel. Por isso o LiteRT força `z = 0` nos
+pesos, e o PyTorch usa esquemas simétricos para eles (tabela acima). O QuaRL (§3.2) também quantiza
+políticas de RL sem zero-point. Sem ele, a conta da camada fica:
 
 ```
 y_r = act( Σ_c (s_r·q_rc)·x_c + b_r ) = act( s_r · Σ_c q_rc·x_c + b_r )
@@ -159,10 +190,12 @@ bias.
 
 **Por que [−127, 127] e não [−128, 127].** Com −128 a faixa ficaria assimétrica (o máximo negativo
 teria um ponto a mais que o positivo) e a regra `s = max|W| / Q` deixaria de mapear os dois lados
-igualmente. Perder um código de 256 não custa nada mensurável.
+igualmente. Perder um código de 256 não custa nada mensurável. É a faixa da especificação do
+LiteRT.
 
-**Arredondamento.** `np.rint` arredonda meio para o par (2,5 → 2; 3,5 → 4) e é determinístico.
-Como os inteiros emitidos são a definição do modelo, a regra só precisa ser fixa e documentada.
+**Arredondamento.** `np.rint` arredonda meio para o par (2,5 → 2; 3,5 → 4), como o
+`std::nearbyint` do PyTorch, e é determinístico. Como os inteiros emitidos são a definição do
+modelo, a regra só precisa ser fixa e documentada.
 
 #### Quanto erra
 
@@ -177,9 +210,7 @@ neurônio, o erro é `Σ_c ε_rc·x_c`: ele cresce com o tamanho do passo `s_r`,
 entradas e com a magnitude da entrada `x`. Depois, a `tanh` satura e comprime parte dele, mas as
 camadas seguintes propagam o resto. Por isso o impacto final só se mede na malha fechada (#8).
 
-**Varredura de bits.** Ao passar de 8 para 6 ou 4 bits, `Q` cai de 127 para 31 ou 7, e o passo
-cresce ≈ 4× ou ≈ 18×. Os `deq_b6` e `deq_b4` existem para mostrar **onde o controle quebra**, e não
-para virar kernel.
+O projeto usa só int8, que é o que vai para a placa.
 
 #### Por linha × por tensor, nos pesos reais
 
@@ -198,14 +229,11 @@ as duas granularidades coincidem.
 
 Erro médio |W − s·q|, relativo ao max |W| da camada, nas três camadas juntas:
 
-| Bits | Por linha | Por tensor |
-|---|---|---|
-| 8 | 8,2e-4 | 2,0e-3 |
-| 6 | 3,6e-3 | 8,0e-3 |
-| 4 | 1,5e-2 | 3,5e-2 |
+| Por linha | Por tensor |
+|---|---|
+| 8,2e-4 | 2,0e-3 |
 
-Por tensor erra 2,3–2,5× mais em todos os bits. Os 8 bits por tensor ficam entre 8 e 6 bits por
-linha.
+Por tensor erra ≈ 2,4× mais.
 
 #### O artefato `deq` (fake quant) e por que ele é o oráculo
 
@@ -278,7 +306,7 @@ Funções pequenas, sem classe, reusando `load_checkpoint`, `load_reference` e `
 
 | Função | O que faz |
 |---|---|
-| `quantize(W, bits, gran)` | devolve `q` int8 `[OUT,IN]` e `s` float32 `[OUT]`. Calcula em float64, mas com o `s` já arredondado para float32. Linha toda zero → `s = 1`, `q = 0` |
+| `quantize(W, gran)` | devolve `q` int8 `[OUT,IN]` e `s` float32 `[OUT]`. Calcula em float64, mas com o `s` já arredondado para float32. Linha toda zero → `s = 1`, `q = 0` |
 | `dequantize(q, s)` | `s[:, None] · float32(q)`, em float32 |
 | `_hex(a)` | float32 → hexfloat no formato do RLtools (`0X1.858E4CP-3f`) |
 | `emit_deq(text, qs)` | troca só o `memory[]` dos 3 blocos `namespace weights`; o resto do arquivo fica byte a byte igual |
@@ -326,28 +354,24 @@ ação do `deq` contra o float nas 32 obs do `reference.h`:
 |---|---|---|---|
 | b8_row | 0,4999 | 2,85e-2 | 2,97e-2 |
 | b8_tensor | 0,5000 | 3,22e-2 | 9,93e-2 |
-| b6_row | 0,4997 | 1,23e-1 | 2,00e-1 |
-| b6_tensor | 0,4998 | 1,32e-1 | 2,45e-1 |
-| b4_row | 0,4999 | 4,25e-1 | 2,13e-1 |
-| b4_tensor | 0,4990 | 5,84e-1 | 7,54e-1 |
 
 Leitura:
 - A primeira coluna fica ≤ 0,5 em todas as variantes: o erro nunca passa de meio passo, como a teoria
   manda.
-- O erro na ação **não** é proporcional ao erro nos pesos. Em 8 bits, o erro máximo nos pesos é
+- O erro na ação **não** é proporcional ao erro nos pesos. O erro máximo nos pesos é
   ≈ 2,85e-2, mas a ação muda até ≈ 3 % da faixa [−1, 1]. Por tensor, ela muda 3× mais.
 - O efeito no controle só aparece na malha fechada, que é o #8 (Dev B). Esta tabela é só uma
   sanidade em 32 obs.
 
 #### Arquivo 2 — `quantizacao/ptq/test_w8a32.py`
 
-São 15 testes; nenhum suja `artefatos/`, porque os headers relidos vão para o `tmp_path`.
+São 7 testes; nenhum suja `artefatos/`, porque os headers relidos vão para o `tmp_path`.
 
 | Teste | Garante |
 |---|---|
-| `test_erro_meio_passo` (×6) | `\|W − s·q\| ≤ s/2` em todo elemento, com o `s` gravado e **sem folga**; o maior \|q\| é exatamente Q; no tensor, todas as escalas são iguais |
+| `test_erro_meio_passo` (×2) | `\|W − s·q\| ≤ s/2` em todo elemento, com o `s` gravado e **sem folga**; o maior \|q\| é exatamente Q; no tensor, todas as escalas são iguais |
 | `test_linha_zero` | linha toda zero → `s = 1`, `q = 0`; e −63,5 → −64 (`rint`, meio para o par) |
-| `test_deq_relido` (×6) | o `deq` relido pelo `load_checkpoint` devolve **exatamente** `dequantize(q, s)` (o hexfloat é exato), os bias e as ativações de origem |
+| `test_deq_relido` (×2) | o `deq` relido pelo `load_checkpoint` devolve **exatamente** `dequantize(q, s)` (o hexfloat é exato), os bias e as ativações de origem |
 | `test_deq_forward` | o forward no `deq.h` é idêntico ao forward com s·q em memória, difere do float e fica abaixo de 0,1 |
 | `test_w8a32_relido` | os int8 e as escalas relidos do `w8a32_b8_row` são os mesmos `q` e `s`; 5 capabilities trocadas, `Forward<true, false>` intacta; os 3 blocos `biases` byte a byte iguais à origem |
 
@@ -362,8 +386,6 @@ chamar o `deq` de oráculo.
 |---|---|---|---|
 | `float` | float | 5508 | 0 |
 | `deq_b8_row` · `deq_b8_tensor` | deq | 5508 | 2,85e-2 · 3,22e-2 |
-| `deq_b6_row` · `deq_b6_tensor` | deq | 5508 | 1,23e-1 · 1,32e-1 |
-| `deq_b4_row` · `deq_b4_tensor` | deq | 5508 | 4,25e-1 · 5,84e-1 |
 | `w8a32_b8_row` | w8a32 | **1832** | 2,85e-2 |
 
 Observações:
@@ -379,9 +401,9 @@ Depois do #3, é preciso **rodar `--emit` de novo** para gravar o commit da bran
 ### Como verificar
 
 ```bash
-~/mestrado/.venv/bin/python -m pytest quantizacao/ptq          # 35 passam desde o #2b (18 no fim do #2)
-~/mestrado/.venv/bin/python quantizacao/ptq/w8a32.py           # tabela de erro
-~/mestrado/.venv/bin/python quantizacao/ptq/w8a32.py --emit-deq --emit
+~/mestrado/embedded-rl/.venv/bin/python -m pytest quantizacao/ptq   # 19 passam
+~/mestrado/embedded-rl/.venv/bin/python quantizacao/ptq/w8a32.py           # tabela de erro
+~/mestrado/embedded-rl/.venv/bin/python quantizacao/ptq/w8a32.py --emit-deq --emit
 cmp quantizacao/artefatos/float/checkpoint.h app/src/checkpoint.h
 ```
 
@@ -392,7 +414,6 @@ kernel `opt.h`) com o `weights.forward` nas 32 obs do `reference.h`:
 | Artefato | max \|Δ\| fork × NumPy |
 |---|---|
 | `deq_b8_row` | 1,0e-6 |
-| `deq_b4_tensor` | 9,4e-7 |
 
 É o mesmo nível da política float (2,3e-6 no host-selftest). Portanto, o Dev B já pode rodar o #8.
 
@@ -402,7 +423,7 @@ existe. Isso é esperado; até lá ele é validado relendo-o em Python (`test_w8
 ## #2b Refinamento da quantização: GPTQ + bias correction
 
 **Situação:** concluída. O método `max` (seção #2) continua como linha de base. O refinado entra
-como variante, com o sufixo `_gptq`: `deq_b{8,6,4}_row_gptq` e `w8a32_b8_row_gptq`.
+como variante, com o sufixo `_gptq`: `deq_b8_row_gptq` e `w8a32_b8_row_gptq`.
 
 ### Ideia
 
@@ -481,11 +502,10 @@ b' = b + (W − Ŵ)·E[x]
 ```
 
 - **Custo:** zero no kernel. O bias já é float e só muda de valor.
-- **De onde vem:** Nagel et al. (ICCV 2019), na versão empírica (com `E[x]` medido nos dados), e
-  Banner et al. (NeurIPS 2019).
-- **Limite:** ela corrige só a **média**; o que varia com `x` continua. É por isso que, em 4 bits,
-  ela sozinha piora o controle (tabela abaixo): a rede é não linear, e a média medida na rede float
-  deixa de valer quando o erro é grande.
+- **De onde vem:** Nagel et al. (ICCV 2019), §4.2, Eq. 16–17, na versão empírica (com `E[x]` medido
+  nos dados, §3.2 Eq. 1 e §4.2.1). Nenhum framework faz isso no fluxo padrão.
+- **Limite:** ela corrige só a **média**; o que varia com `x` continua. A rede é não linear, e a
+  média medida na rede float deixa de valer quando o erro é grande.
 
 #### GPTQ
 
@@ -500,7 +520,7 @@ min_Ŵ  ‖X·Wᵀ − X·Ŵᵀ‖²        (Ŵ restrito à grade s·q)
 **As linhas são independentes.** Todas compartilham a mesma matriz `H = XᵀX` (IN × IN), que diz quais
 entradas são grandes e quais andam juntas.
 
-**A ideia vem do Optimal Brain Surgeon** (Hassibi & Stork, 1992; OBQ, Frantar & Alistarh, 2022). Ao
+**A ideia vem do OBQ** (Frantar, Singh & Alistarh, 2022), que a deriva do Optimal Brain Surgeon. Ao
 fixar o peso `w_c` num valor da grade, com erro `δ_c = w_c − s·q_c`, o ajuste ótimo dos pesos ainda
 livres é
 
@@ -520,7 +540,41 @@ ainda vão ser quantizadas.
 **Neste projeto:**
 - as escalas são as **mesmas do `max`** (`s = max|W|/Q` por linha); só os inteiros mudam;
 - consequência: `|W − s·q|` pode passar de `s/2` (chega a 1,38·s em 8 bits). É de propósito: o erro
-  por peso é trocado por um erro menor na saída.
+  por peso é trocado por um erro menor na saída;
+- **a grade é simétrica.** O GPTQ usa a grade assimétrica min-max por linha (§5), mas o algoritmo
+  assume só que a grade é *"fixed before the process"* (§3). Por isso vale para a grade do `max`;
+- **a ordem das colunas é fixa,** como no Step 1 do artigo: a ordem gulosa do OBQ ganha pouco sobre
+  uma ordem arbitrária;
+- **sem os blocos *lazy batch*.** Eles só aceleram; com IN ≤ 32, o laço simples basta.
+
+**As entradas de calibração vêm do modelo float, em todas as camadas.** Aqui o projeto difere do
+GPTQ, que calibra cada bloco com as entradas do modelo já parcialmente quantizado (§5: *"not on the
+layer inputs in the full precision model, but on the actual layer inputs in the already partially
+quantized one"*). O AdaRound (Nagel et al., ICML 2020, §3.3) faz o mesmo e justifica: a versão
+camada a camada com entradas float *"does not account for the quantization error introduced due to
+the previous layers"*. Na Tab. 4 dele, a ResNet18 sobe de 66,56 % (camada a camada) para 68,37 %
+(entradas quantizadas).
+
+A escolha daqui também tem base:
+- **OBQ** (Frantar, Singh & Alistarh, NeurIPS 2022, o trabalho que dá origem ao GPTQ), §2: *"We
+  instead target independent compression of each layer"*, em contraste com os métodos sequenciais
+  (AdaRound, AdaQuant, BRECQ). Os autores dizem que, *"after correcting basic statistics such as
+  batchnorm"*, a versão independente *"performs on par to sequential ones for uniform
+  quantization"* (§2), e o §6 mostra isso em 4 e 3 bits. O §3 (Eq. 2) define o problema de cada
+  camada como `‖W X − Ŵ X‖²` sobre as entradas `X` da camada.
+- O OBQ também aponta o custo da sequencial: o processo inteiro precisa ser refeito *"whenever we
+  wish to change compression parameters of one layer"* (§2).
+- **Nagel 2019,** §4.2.1: a bias correction sem dados tira o `E[x]` dos parâmetros de batch norm do
+  modelo FP32, ou seja, da distribuição do modelo float.
+
+Mantemos a versão independente por três motivos:
+1. o critério de qualidade é a **fidelidade ao float** (ver a decisão em Resultados);
+2. todas as variantes usam o **mesmo `X`**, então a comparação entre elas fica limpa e
+   determinística;
+3. é o mesmo princípio da bias correction do Nagel 2019.
+
+A versão sequencial, com as entradas do modelo quantizado, fica como **refinamento possível**: a
+literatura indica que ela erra menos, sobretudo em poucos bits.
 
 **Ordem:** primeiro o GPTQ, depois a bias correction em cima do `Ŵ` do GPTQ.
 
@@ -528,16 +582,16 @@ ainda vão ser quantizadas.
 
 **|Δa| contra o float nas obs de teste** (seeds 30010–30019):
 
-| Variante | 8 bits: média · P99 · máx | 6 bits: média | 4 bits: média |
+| Variante (int8) | média | P99 | máx |
 |---|---|---|---|
-| `max` (o #2) | 2,60e-2 · 5,80e-2 · 1,52e-1 | 1,10e-1 | 4,16e-1 |
-| assimétrica por linha (Jacob, com zero-point) | 1,92e-2 · 4,07e-2 · 1,22e-1 | 9,25e-2 | 3,80e-1 |
-| clip por MSE (escala que minimiza ‖W − Ŵ‖²) | 2,71e-2 · 5,92e-2 · 1,52e-1 | 1,13e-1 | 4,16e-1 |
-| `max` + bias correction | 8,59e-3 · 3,99e-2 · 1,34e-1 | 6,57e-2 | 4,78e-1 |
-| GPTQ | 7,43e-3 · 2,29e-2 · 1,01e-1 | 5,54e-2 | 1,51e-1 |
-| **GPTQ + bias correction (`gptq_bc`)** | **6,29e-3** · 2,38e-2 · **7,74e-2** | **4,70e-2** | **1,28e-1** |
+| `max` (o #2) | 2,60e-2 | 5,80e-2 | 1,52e-1 |
+| assimétrica por linha (Jacob, com zero-point) | 1,92e-2 | 4,07e-2 | 1,22e-1 |
+| clip por MSE (escala que minimiza ‖W − Ŵ‖²) | 2,71e-2 | 5,92e-2 | 1,52e-1 |
+| `max` + bias correction | 8,59e-3 | 3,99e-2 | 1,34e-1 |
+| GPTQ | 7,43e-3 | 2,29e-2 | 1,01e-1 |
+| **GPTQ + bias correction (`gptq_bc`)** | **6,29e-3** | 2,38e-2 | **7,74e-2** |
 
-Em todos os bits, o `gptq_bc` fica **2,3–4×** mais perto do float que o `max`.
+Na média, o `gptq_bc` fica **≈ 4×** mais perto do float que o `max`.
 
 **Malha fechada (V4)**, 100 episódios, seeds 10000–10099, forward em NumPy. É um diagnóstico; a
 medição oficial é do Dev B, no #8, com o kernel real:
@@ -548,21 +602,17 @@ medição oficial é do Dev B, no #8, com o kernel real:
 | b8 `max` | 0,91 | 866,3 | 4,48 | 0,359 | 0,384 |
 | b8 `max` + BC | 0,87 | 851,4 | 4,55 | 0,418 | 0,381 |
 | b8 `gptq_bc` | 0,89 | 856,0 | 4,58 | 0,433 | 0,382 |
-| b4 `max` | **0,98** | **918,8** | 6,03 | 0,128 | 0,409 |
-| b4 `max` + BC | 0,69 | 772,9 | 9,16 | 0,146 | 0,518 |
-| b4 `gptq_bc` | 0,84 | 783,6 | **4,54** | 0,543 | 0,411 |
 
 **Leitura: precisão não é o mesmo que resultado.**
-- **Em 8 bits,** tudo fica dentro do ruído estatístico. Com 100 episódios, o erro padrão do sucesso é
+- Tudo fica dentro do ruído estatístico. Com 100 episódios, o erro padrão do sucesso é
   √(0,88·0,12/100) ≈ 3 p.p. O `gptq_bc` é o que mais se parece com o float em **todas** as métricas.
-- **Em 4 bits, o `max` controla melhor que o float** (0,98 contra 0,88), mas é **outro
-  controlador**: oscila mais (RMS θ +33 %) e deriva menos (|x| final 3× menor). A explicação mais
-  provável é o offset da camada de saída, que compensa por acaso a deriva de posição da política float
-  (|x| final 0,43).
-- **O `gptq_bc` em 4 bits preserva o comportamento** do float (RMS θ 4,54, idêntico), mas perde em
-  sucesso.
-- **É o mesmo "surprising" do Ferraro.** Um ganho que vem de erro de arredondamento é sorte, não
-  propriedade do método: com outra seed de treino, ele pode virar perda.
+- O `max` pontua um pouco acima do float (0,91 contra 0,88) e deriva menos (|x| final 0,36 contra
+  0,43), ainda dentro do ruído. A explicação mais provável é o offset da camada de saída, que
+  compensa por acaso a deriva de posição da política float.
+- **É o mesmo "surprising" do Ferraro,** e o QuaRL viu o mesmo: em alguns casos (PPO no MsPacman), a
+  política int8 pontua mais que a fp32, o que os autores atribuem a um ruído que regulariza (§3.2).
+  Um ganho que vem de erro de arredondamento é sorte, não propriedade do método: com outra seed de
+  treino, ele pode virar perda.
 
 **Decisão.** O objetivo da pesquisa é medir o **impacto** da quantização, então o critério de
 qualidade é a **fidelidade ao float**, e o `gptq_bc` é o método refinado. O `max` fica como linha de
@@ -574,9 +624,9 @@ dissertação.
 | Técnica | Por que não |
 |---|---|
 | Assimétrica (zero-point, Jacob 2018) | Muda o formato e o kernel (o termo `−z·Σx`), e ganha menos que a bias correction, que é grátis. Pesos treinados são quase simétricos: na camada 1, o passo assimétrico é 0,89 do simétrico (mediana por linha) |
-| Clip por MSE (Nagel 2021 §3.1, Banner 2019) | Em 8 bits não ganha nada, como o próprio Nagel diz (*"mostly on par"* em muitos bits). Só ajuda em 4 bits, e menos que o GPTQ |
+| Clip por MSE | Em int8 não ganha nada: \|Δa\| médio 2,71e-2 contra 2,60e-2 do `max` (tabela acima) |
 | QAT (Jacob 2018, Ferraro 2022) | Fora do escopo (decisão 7). O Ferraro não viu ganho sobre a PTQ |
-| Última camada em float (*partial quantization*, Wu 2020 §5.1) | A sequential monta todas as camadas com a mesma capability; misturar tipos exigiria mudar o RLtools |
+| Última camada em float | A sequential monta todas as camadas com a mesma capability; misturar tipos exigiria mudar o RLtools |
 
 ### O que foi feito
 
@@ -585,13 +635,13 @@ dissertação.
 | Função | O que faz |
 |---|---|
 | `calibration_inputs(layers, seed0=30000, episodes=10)` | roda a política float no `BalancerEnv` (via `evaluate.evaluate`) e devolve a entrada de cada camada, em float64 |
-| `gptq(W, bits, X)` | o algoritmo acima; devolve `(q, s)` com as escalas do `max` |
+| `gptq(W, X)` | o algoritmo acima; devolve `(q, s)` com as escalas do `max` |
 | `bias_correction(W, q, s, b, X)` | `b + (W − s·q)·mean(X)`, em float32 |
-| `variant(layers, bits, gran, metodo, xs)` | `[(q, s, b)]` por camada; `b = None` no `max` (bias da origem intacto) |
+| `variant(layers, gran, metodo, xs)` | `[(q, s, b)]` por camada; `b = None` no `max` (bias da origem intacto) |
 | `_emit_biases` | troca o `memory[]` dos 3 blocos `namespace biases` quando há correção |
 
 A variante virou uma tupla `(q, s, b)`, e `emit_deq`/`emit_w8a32` gravam também os bias corrigidos.
-No `max`, o texto dos bias não é tocado: os 8 headers que já existiam saíram **byte a byte iguais**
+No `max`, o texto dos bias não é tocado: os headers que já existiam saíram **byte a byte iguais**
 (conferido com `sha1sum`).
 
 A calibração é **determinística**: seeds fixas, e o `evaluate` não sorteia nada fora delas. O
@@ -599,30 +649,25 @@ manifesto registra `"metodo"` e `"calibracao": {"seed0": 30000, "episodios": 10}
 
 #### Arquivo 2 — `quantizacao/ptq/test_w8a32.py`
 
-São 32 testes (35 com os 3 do `weights.py`):
+São 16 testes (19 com os 3 do `weights.py`):
 
 | Teste | Garante |
 |---|---|
-| `test_faixa_inteira` (×9) | `\|q\| ≤ Q` e escalas iguais às do `max`, nos dois métodos |
-| `test_max_erro_meio_passo` (×6) | a garantia `≤ s/2` continua valendo no `max` |
-| `test_gptq_reduz_erro_na_saida` (×3) | o `gptq_bc` erra menos que o `max` na saída de **cada** camada, nas entradas de calibração |
+| `test_faixa_inteira` (×3) | `\|q\| ≤ 127` e escalas iguais às do `max`, nos dois métodos |
+| `test_max_erro_meio_passo` (×2) | a garantia `≤ s/2` continua valendo no `max` |
+| `test_max_igual_litert` (×2) | o `max` dá as mesmas escalas e os mesmos inteiros que o `PortableSymmetricQuantizeFloats` do TFLite/LiteRT, por linha e por tensor |
+| `test_gptq_reduz_erro_na_saida` | o `gptq_bc` erra menos que o `max` na saída de **cada** camada, nas entradas de calibração |
 | `test_bias_correction_zera_erro_medio` | o erro médio de cada camada fica < 1e-6 (só o arredondamento do b' em float32) |
-| `test_deq_relido` (×9) | o `deq` relido devolve exatamente `s·q` e o bias emitido; no `max`, os blocos de bias ficam iguais à origem |
+| `test_deq_relido` (×3) | o `deq` relido devolve exatamente `s·q` e o bias emitido; no `max`, os blocos de bias ficam iguais à origem |
 | `test_w8a32_relido` (×2) | q, s e capabilities no `w8a32`; os bias são os mesmos do `deq` do mesmo método |
 
 #### Arquivo 3 — artefatos
 
-Saíram 3 novos: `deq_b8_row_gptq`, `deq_b6_row_gptq` e `deq_b4_row_gptq` (5508 B cada), mais o
-`w8a32_b8_row_gptq` (1832 B). O tamanho é o mesmo do `max`, porque o formato é o mesmo.
+Saíram 2 novos: `deq_b8_row_gptq` (5508 B) e `w8a32_b8_row_gptq` (1832 B). O tamanho é o mesmo do `max`, porque o formato é o mesmo.
 
 | Artefato | `erro_pesos.max_rel_escala` | max \|Δa\| nas 32 obs do `reference.h` |
 |---|---|---|
 | `deq_b8_row` / `_gptq` | 0,50 / 1,38 | 2,97e-2 / 1,39e-2 |
-| `deq_b6_row` / `_gptq` | 0,50 / 1,59 | 2,00e-1 / 8,55e-2 |
-| `deq_b4_row` / `_gptq` | 0,50 / 1,54 | 2,13e-1 / 3,65e-1 |
-
-Nas 32 obs do `reference.h`, o b4 `_gptq` tem um máximo pior. São poucas obs, e a métrica que conta é
-a do conjunto de teste acima, onde a média é 3,3× melhor.
 
 #### Arquivo 4 — contrato e READMEs
 
@@ -642,45 +687,96 @@ a do conjunto de teste acima, onde a média é 3,3× melhor.
 ### Como verificar
 
 ```bash
-~/mestrado/.venv/bin/python -m pytest quantizacao/ptq          # 35 passam
-~/mestrado/.venv/bin/python quantizacao/ptq/w8a32.py           # tabela de erro (inclui _gptq)
-~/mestrado/.venv/bin/python quantizacao/ptq/w8a32.py --emit-deq --emit
+~/mestrado/embedded-rl/.venv/bin/python -m pytest quantizacao/ptq   # 19 passam
+~/mestrado/embedded-rl/.venv/bin/python quantizacao/ptq/w8a32.py           # tabela de erro (inclui _gptq)
+~/mestrado/embedded-rl/.venv/bin/python quantizacao/ptq/w8a32.py --emit-deq --emit
 ```
 
 Os `deq_*_gptq` rodam no kernel do firmware sem nenhuma mudança no RLtools. Comparei
-`CheckpointPolicy(..., arm_opt=True)` com o NumPy nas 32 obs do `reference.h`: max |Δ| de 1,04e-6 (b8),
-9,1e-7 (b6) e 1,18e-6 (b4).
+`CheckpointPolicy(..., arm_opt=True)` com o NumPy nas 32 obs do `reference.h`: max |Δ| de 1,04e-6.
 
 ---
 
 ## Referências
 
-1. **Wu, H.; Judd, P.; Zhang, X.; Isaev, M.; Micikevicius, P.** *Integer Quantization for Deep
-   Learning Inference: Principles and Empirical Evaluation.* arXiv:2004.09602, 2020.
-   <https://arxiv.org/abs/2004.09602>. **Fonte direta do esquema usado:** scale quantization
-   (§3.1.2, Eq. 6–8), faixa [−127, 127], max calibration (§3.4) e per-channel para pesos (§3.2, §4.1, §6).
-2. **Nagel, M.; Fournarakis, M.; Amjad, R. A.; Bondarenko, Y.; van Baalen, M.; Blankevoort, T.**
-   *A White Paper on Neural Network Quantization.* arXiv:2106.08295, 2021.
-   <https://arxiv.org/abs/2106.08295>. Fundamentos: quantização uniforme (§2.2), simétrica (§2.2.1),
-   granularidade (§2.2.3, §2.4.2), simulação/fake quant (§2.3), range setting min-max (§3.1).
-3. **Krishnamoorthi, R.** *Quantizing deep convolutional networks for efficient inference: A
-   whitepaper.* arXiv:1806.08342, 2018. <https://arxiv.org/abs/1806.08342>. Simétrica × assimétrica e
-   per-channel para pesos; citado pelos dois anteriores como origem do termo "symmetric quantization".
-4. **Jacob, B.; Kligys, S.; Chen, B.; Zhu, M.; Tang, M.; Howard, A.; Adam, H.; Kalenichenko, D.**
+O método `max` é o esquema de pesos int8 dos frameworks, e é citado por eles. Os artigos ficam para
+o que é próprio da metodologia (o `gptq_bc` e a calibração) e para a PTQ em RL.
+
+### Frameworks (documentação e código, acesso em 18/11/2026)
+
+1. **Google.** *LiteRT 8-bit quantization specification.*
+   https://ai.google.dev/edge/litert/models/quantization_spec. Pesos simétricos (`z = 0`) em
+   `[-127, 127]`; no `FULLY_CONNECTED`, pesos *"per-axis (dim = 0)"* (uma escala por neurônio de
+   saída), entrada e saída int8 assimétricas por tensor, bias int32 por tensor com escala
+   `input0_scale · input1_scale[...]`. O texto da página diz que o *per-axis* só existe em Conv2d e
+   DepthwiseConv2d, mas a tabela do `FULLY_CONNECTED` o especifica; vale a tabela.
+2. **Google.** *LiteRT post-training quantization.*
+   https://ai.google.dev/edge/litert/models/post_training_quantization. Modos *dynamic range*,
+   *full integer* (dataset representativo de ~100–500 amostras), float16 e 16x8.
+3. **TensorFlow.** `tensorflow/lite/kernels/internal/reference/portable_tensor_utils.cc`
+   (`PortableSymmetricQuantizeFloats`: `kScale = 127`, `scaling_factor = range / kScale`, clip ±127,
+   escala 1 para tensor zero) e `cppmath.h` (`TfLiteRound` = `std::round`).
+   https://github.com/tensorflow/tensorflow.
+4. **PyTorch.** `torch/ao/quantization/observer.py` e `qconfig.py` (`per_channel_symmetric`,
+   `..._range_neg_127_to_127`, escala `max / ((qmax − qmin)/2)`) e
+   `aten/src/ATen/native/quantized/AffineQuantizerBase.cpp` (`quantize_val` com `std::nearbyint`).
+   https://github.com/pytorch/pytorch. A documentação 2.15 anuncia a migração para o torchao.
+5. **PyTorch torchao.** `torchao/quantization/quant_api.py`: `Int8WeightOnlyConfig`, *"int8
+   weight-only symmetric per-channel quantization to linear layers"*, granularidade `PerRow()`.
+   https://github.com/pytorch/ao.
+
+### Base (com revisão por pares)
+
+6. **Hasanpour, M. A.; Fafoutis, X.; Roveri, M.** *A Survey of Quantization Techniques in Embedded
+   AI Toolchains.* IEEE Annual Congress on Artificial Intelligence of Things (AIoT), 2025, pp.
+   520–527. DOI 10.1109/AIoT66900.2025.00079. Compara a quantização de 12 ferramentas: Eq. 1–2,
+   simétrica, por canal, PTQ × QAT e *fake* × *real* (§III); TFLite (§V-A) e PyTorch, com a
+   *"dynamic PTQ (weights-only quantization with float activations)"* (§V-C); 8 bits como
+   *"industry standard"*, pesos simétricos e ativações assimétricas, bias em *"int32 or float32"*
+   (§VI).
+7. **Li, M.; Huang, Z.; Chen, L.; Ren, J.; Jiang, M.; Li, F.; Fu, J.; Gao, C.** *Contemporary
+   Advances in Neural Network Quantization: A Survey.* IJCNN 2024. DOI
+   10.1109/IJCNN60899.2024.10650109. Quantizador uniforme (§II-A, Eq. 1), simétrica com `Z = 0`
+   (§II-C), PTQ por min-max e o desempenho em 8 bits (§III-B).
+8. **Jacob, B.; Kligys, S.; Chen, B.; Zhu, M.; Tang, M.; Howard, A.; Adam, H.; Kalenichenko, D.**
    *Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference.*
-   CVPR 2018. arXiv:1712.05877. O esquema afim `r = S(q − Z)` (TFLite), do qual o simétrico é o caso `Z = 0`.
-5. **Bennett, W. R.** *Spectra of Quantized Signals.* Bell System Technical Journal, 27(3), 1948.
-   Modelo do erro de quantização uniforme (variância Δ²/12).
-6. **Ferraro, S.; Van de Maele, T.; Mazzaglia, P.; Verbelen, T.; Dhoedt, B.** *Computational
-   Optimization of Image-Based Reinforcement Learning for Robotics.* Sensors, 22(19), 7382, 2022.
-   PTQ afim e QAT num agente de RL; a PTQ empata com o float (ou supera, no robô real) e a QAT não
-   ganha (seção #2b). Cópia no repo: `sensors-22-07382-v2.pdf`.
-7. **Nagel, M.; van Baalen, M.; Blankevoort, T.; Welling, M.** *Data-Free Quantization Through Weight
-   Equalization and Bias Correction.* ICCV 2019. arXiv:1906.04721. **Bias correction.**
-8. **Banner, R.; Nahshan, Y.; Soudry, D.** *Post-training 4-bit quantization of convolutional networks
-   for rapid-deployment.* NeurIPS 2019. arXiv:1810.05723. Clip analítico (ACIQ) e correção do bias
-   na PTQ.
-9. **Frantar, E.; Ashkboos, S.; Hoefler, T.; Alistarh, D.** *GPTQ: Accurate Post-Training Quantization
-   for Generative Pre-trained Transformers.* ICLR 2023. arXiv:2210.17323. **O algoritmo GPTQ.**
-10. **Frantar, E.; Alistarh, D.** *Optimal Brain Compression: A Framework for Accurate Post-Training
-    Quantization and Pruning.* NeurIPS 2022. arXiv:2208.11580. O OBQ, de onde o GPTQ sai.
+   CVPR 2018, pp. 2704–2713. DOI 10.1109/CVPR.2018.00286. arXiv:1712.05877. A origem do esquema
+   do LiteRT, citada pela própria especificação: a escala fora da soma inteira (§2.2, Eq. 3–5).
+9. **David, R. et al.** *TensorFlow Lite Micro: Embedded Machine Learning on TinyML Systems.* MLSys
+   2021. O TFLM quantiza com a toolchain do TFLite (§3.3) e troca os kernels de referência pelos do
+   CMSIS-NN (§4.7–4.8). O CMSIS-NN dá mais de 4× num modelo de visão, mas só 25 % no Hotword, um
+   modelo pequeno, *"because less time goes to the kernel calculations"* (§5.2).
+10. **Gray, R. M.; Neuhoff, D. L.** *Quantization.* IEEE Transactions on Information Theory, 44(6),
+    2325–2383, out. 1998. DOI 10.1109/18.720541. Quantizador uniforme de passo Δ (§I) e o erro
+    Δ²/12 em alta resolução (§II).
+
+### Metodologia própria (`gptq_bc` e calibração)
+
+11. **Frantar, E.; Ashkboos, S.; Hoefler, T.; Alistarh, D.** *GPTQ: Accurate Post-Training
+    Quantization for Generative Pre-trained Transformers.* ICLR 2023. arXiv:2210.17323. **O
+    algoritmo GPTQ.**
+12. **Frantar, E.; Singh, S. P.; Alistarh, D.** *Optimal Brain Compression: A Framework for Accurate
+    Post-Training Quantization and Pruning.* NeurIPS 2022. arXiv:2208.11580. O OBQ, de onde o GPTQ
+    sai; compressão **independente** de cada camada (§2), com o problema `‖W X − Ŵ X‖²` (§3, Eq. 2);
+    em quantização uniforme, fica no mesmo nível dos métodos sequenciais (§6).
+13. **Nagel, M.; van Baalen, M.; Blankevoort, T.; Welling, M.** *Data-Free Quantization Through
+    Weight Equalization and Bias Correction.* ICCV 2019, pp. 1325–1334. DOI
+    10.1109/ICCV.2019.00141. arXiv:1906.04721. **Bias correction** (§4.2, Eq. 16–17).
+14. **Nagel, M.; Amjad, R. A.; van Baalen, M.; Louizos, C.; Blankevoort, T.** *Up or Down? Adaptive
+    Rounding for Post-Training Quantization* (AdaRound). ICML 2020, PMLR 119. arXiv:2004.10568.
+    Calibração sequencial, com as entradas do modelo quantizado (§3.3, Eq. 25; Tab. 4): o
+    contraponto da nossa calibração independente.
+
+### PTQ em políticas de RL
+
+15. **Krishnan, S.; Lam, M.; Chitlangia, S.; Wan, Z.; Barth-Maron, G.; Faust, A.; Reddi, V. J.**
+    *QuaRL: Quantization for Fast and Environmentally Sustainable Reinforcement Learning.*
+    Transactions on Machine Learning Research, 07/2022. OpenReview xwWsiFmUEs. arXiv:1910.01055. PTQ
+    de políticas de RL (A2C, DQN, PPO, DDPG; CNNs no Atari e MLPs 64×64 no Gym), simulada por
+    quantizar e desquantizar (§3.2, Tab. 2): em int8, erro relativo médio de 2–5 % no retorno, com
+    exceções.
+16. **Ferraro, S.; Van de Maele, T.; Mazzaglia, P.; Verbelen, T.; Dhoedt, B.** *Computational
+    Optimization of Image-Based Reinforcement Learning for Robotics.* Sensors, 22(19), 7382, 2022.
+    DOI 10.3390/s22197382. PTQ afim (min-max, com zero-point; §2.8.1), calibrada com 1000 amostras
+    aleatórias do treino (§3.3), e QAT num agente de RL. A PTQ empata com o float (Tab. 2) e supera
+    no robô real (Tab. 3, *"surprising"*); a QAT não ganha (seção #2b).

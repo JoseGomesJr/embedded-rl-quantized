@@ -44,7 +44,7 @@ Caminhos do RLtools são relativos a `rl-tools/include/rl_tools/` (fork `b32d998
 
 ### #1 Contrato do artefato de política — `dev-a` `marco` (S1)
 Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
-- [x] **Artefato de política** = diretório `quantizacao/artefatos/<id>/` com `checkpoint.h`, `artefato.json` (manifesto, com o define do kernel) e `reference.h` (gerado pelo Dev B). Ids: `float`, `deq_b{8,6,4}_{row,tensor}` e `w8a32_b8_row`
+- [x] **Artefato de política** = diretório `quantizacao/artefatos/<id>/` com `checkpoint.h`, `artefato.json` (manifesto, com o define do kernel) e `reference.h` (gerado pelo Dev B). Ids: `float`, `deq_b8_{row,tensor}` e `w8a32_b8_row`
 - [x] Campos do tipo `QuantizedW8A32`: Weights `values` int8 `[OUT,IN]` + `scales` float `[OUT]`; Biases iguais ao `Plain` (`parameters` float)
 - [x] Estrutura do `checkpoint.h` W8A32: a mesma da origem; muda só o bloco `weights` das 3 densas e todas as `capability::Forward<true, true>` → `Forward<true, true, nn::parameters::QuantizedW8A32>`
 - [x] Esquema de quantização, referência, consumo pelo ambiente, critérios e formato dos resultados
@@ -58,15 +58,15 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 
 ### #2 Quantizador e emissor — `dev-a` `quantizacao` `marco` (S2a)
 `ptq/w8a32.py`, sobre o `load_checkpoint` do `ptq/weights.py`.
-- [x] quantização por linha e por tensor, com bits b ∈ {8, 6, 4} (q em [−(2^{b−1}−1), 2^{b−1}−1], guardado em int8)
-- [x] `--emit-deq`: gera os artefatos `deq_b{8,6,4}_{row,tensor}` (o `checkpoint.h` com W = s·q) e o artefato `float` (cópia da origem), cada um com o seu `artefato.json`
+- [x] quantização por linha e por tensor, em int8 (q em [−127, 127])
+- [x] `--emit-deq`: gera os artefatos `deq_b8_{row,tensor}` (o `checkpoint.h` com W = s·q) e o artefato `float` (cópia da origem), cada um com o seu `artefato.json`
 - [x] `--emit`: gera o artefato `w8a32_b8_row` por transformação de texto do `checkpoint.h` ([contrato §4](../CONTRATO.md#4-formato-do-checkpointh))
 - [x] pytest:
   - \|W − s·q\| ≤ s/2 em todo elemento;
   - o `_deq.h` relido com `load_checkpoint` devolve s·q;
   - `weights.forward` no `_deq.h` difere do float só pelo erro de quantização;
   - o `checkpoint.h` do `w8a32_b8_row` relido devolve os mesmos q e s
-- [x] refinamento `gptq_bc` (GPTQ + bias correction, [contrato §5](../CONTRATO.md#5-esquema-de-quantização)), calibrado nas seeds 30000–30009: artefatos `deq_b{8,6,4}_row_gptq` e `w8a32_b8_row_gptq`; o método `max` continua como linha de base
+- [x] refinamento `gptq_bc` (GPTQ + bias correction, [contrato §5](../CONTRATO.md#5-esquema-de-quantização)), calibrado nas seeds 30000–30009: artefatos `deq_b8_row_gptq` e `w8a32_b8_row_gptq`; o método `max` continua como linha de base
 - [x] pytest do refinamento: o GPTQ + BC erra menos na saída de cada camada que o `max`; a bias correction zera o erro médio nas entradas de calibração
 
 **Depende:** #1. **Desbloqueia:** #8 (as variantes `_deq` já são avaliáveis), #9.
@@ -114,10 +114,10 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 
 ### #8 Impacto no controle do W8A32 — `dev-b` `validacao` `marco` (S3)
 Feito sobre as variantes `_deq` do #2: é exato e não depende do kernel.
-- [ ] #6 nos 9 artefatos `deq_b{8,6,4}_{row,tensor}` e `deq_b{8,6,4}_row_gptq`
-- [ ] tabela no `RESULTADOS.md`: onde o controle quebra, e o que o `gptq_bc` muda em relação ao `max`
+- [ ] #6 nos 3 artefatos `deq_b8_{row,tensor}` e `deq_b8_row_gptq`
+- [ ] tabela no `RESULTADOS.md`: o impacto de cada variante, e o que o `gptq_bc` muda em relação ao `max`
 
-**Aceite S3:** 8 bits por linha com Δsucesso ≤ 2 p.p. e Δretorno ≤ 2 % contra o float (piso de
+**Aceite S3:** `deq_b8_row` com Δsucesso ≤ 2 p.p. e Δretorno ≤ 2 % contra o float (piso de
 ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Depende:** #2, #6.
 
 ### #9 Self-test genérico (V5) — `dev-b` `validacao` `alvo`
@@ -131,6 +131,7 @@ ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Depende:** #2, #6.
 - [ ] `app/boards/mini_stm32h743.overlay` com o PLL a 480 MHz (molde `zephyr/boards/st/nucleo_h743zi/nucleo_h743zi.dts`); conferir a revisão do silício; imprimir `sys_clock_hw_cycles_per_sec()`
 - [ ] Flash/RAM com `rom_report`/`ram_report`, isolando os símbolos da política
 - [ ] float: coluna completa no `RESULTADOS.md`
+- [ ] na leitura, considerar que em modelo pequeno o kernel pesa pouco no total (TFLite Micro, David et al., MLSys 2021, §5.2: CMSIS-NN dá > 4× num modelo de visão e só 25 % no Hotword); como no TFLM, reportar ciclos sem a inicialização
 
 **Aceite:** Z2 mostra 480 MHz. Se o overlay não fechar, medir a 240 MHz e reportar em ciclos.
 **Depende:** #9.
@@ -144,7 +145,7 @@ ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Depende:** #2, #6.
 ---
 
 ### #12 Tabela de impactos — `ambos` `marco` (S4)
-- [ ] `RESULTADOS.md`: float × W8A32 em controle (#8, #11), latência/jitter (#10, #11) e memória (#10, #11), com o método (clock, N, descarte, seeds, flags) e a varredura de bits
+- [ ] `RESULTADOS.md`: float × W8A32 em controle (#8, #11), latência/jitter (#10, #11) e memória (#10, #11), com o método (clock, N, descarte, seeds, flags)
 
 **Depende:** #11.
 

@@ -1,0 +1,18 @@
+{
+  "id": "float",
+  "tipo": "float",
+  "define": null,
+  "origem": {
+    "run": "td3_s0",
+    "sha1": "9a499535a830"
+  },
+  "quantizacao": null,
+  "calibracao": null,
+  "bytes_parametros": 5508,
+  "erro_pesos": {
+    "max_abs": 0.0,
+    "max_rel_escala": 0.0
+  },
+  "gerado_por": "quantizacao/ptq/w8a32.py",
+  "rltools_fork": null
+}

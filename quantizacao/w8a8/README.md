@@ -63,6 +63,7 @@ Fixar em `quantizacao/CONTRATO.md` o que o Dev A entrega e o ambiente do Dev B c
 `ptq/w8a8.py`: só parâmetros, sem forward int8.
 - [ ] pesos por canal, simétricos, em [−127, 127]; bias int32 com S_x·S_w
 - [ ] calibração min/max e P99,9 das pré-ativações; S/Z por tensor; `multiplier`/`shift` por canal (Q31)
+- [ ] ativações como no LiteRT/PyTorch (int8 assimétrica por tensor); avaliar simétrica após a `FAST_TANH`, cuja saída é [−1, 1]
 - [ ] LUT encadeada, feita com `fast_tanh` nas ocultas (não `np.tanh`)
 - [ ] `--emit --calib {minmax,p999}` gera o `app/src/checkpoint_w8a8.h`
 - [ ] fake-quant (opcional): V4 preliminar em NumPy, para ter uma ideia antes do kernel
@@ -129,7 +130,7 @@ Fixar em `quantizacao/CONTRATO.md` o que o Dev A entrega e o ambiente do Dev B c
 **Depende:** #9.
 
 ### #11 Mesmo fluxo na política W8A8 — `dev-b` `validacao` `marco` (S3)
-- [ ] rodar o #7 nas duas variantes do #6 e decidir com o Dev A. **Aceite S3:** Δsucesso ≤ 2 p.p. e Δretorno ≤ 2 % contra o float (piso de ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Plano B:** última camada em float, depois 6/4 bits para mostrar onde a política quebra
+- [ ] rodar o #7 nas duas variantes do #6 e decidir com o Dev A. **Aceite S3:** Δsucesso ≤ 2 p.p. e Δretorno ≤ 2 % contra o float (piso de ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Plano B:** última camada em float
 - [ ] com a variante escolhida: #8 (referência), #9 (self-test em H2, Z1 e Z2) e #10 (ciclos, jitter e memória)
 
 **Depende:** #6, #7, #8, #9, #10.
@@ -151,3 +152,11 @@ Dev B: #1 ─ #7 ─ #8 ─ #9 ─ #10 (tudo em float) ─┴─ #11(S3) ─ #12
 Até a S2, o Dev B valida o fluxo inteiro com a política float. Depois da S2, o mesmo fluxo roda na
 W8A8.
 
+
+## Trabalho futuro
+
+- **W8A8 dinâmico** (o *dynamic range* do LiteRT e o *dynamic PTQ* do PyTorch): pesos int8 estáticos,
+  como no W8A32, e ativações quantizadas em tempo de execução pela faixa de cada entrada; a conta é em
+  int8 e a saída volta para float. Fica entre o W8A32 e o W8A8 e dispensa a calibração das ativações
+  (#2 e o S/Z do #3). No M7 sem SIMD o ganho de latência é duvidoso: cada inferência paga o máximo e
+  a quantização da entrada de cada camada.
