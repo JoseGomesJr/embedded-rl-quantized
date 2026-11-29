@@ -3,8 +3,8 @@
   "tipo": "float",
   "define": null,
   "origem": {
-    "run": "td3_s0",
-    "sha1": "9a499535a830"
+    "run": "td3_s1_40k",
+    "sha1": "b574e1fe797d"
   },
   "quantizacao": null,
   "calibracao": null,

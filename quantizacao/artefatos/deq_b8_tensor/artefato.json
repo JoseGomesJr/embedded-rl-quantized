@@ -3,8 +3,8 @@
   "tipo": "deq",
   "define": null,
   "origem": {
-    "run": "td3_s0",
-    "sha1": "9a499535a830"
+    "run": "td3_s1_40k",
+    "sha1": "b574e1fe797d"
   },
   "quantizacao": {
     "bits": 8,
@@ -14,8 +14,8 @@
   "calibracao": null,
   "bytes_parametros": 5508,
   "erro_pesos": {
-    "max_abs": 0.03223195672035217,
-    "max_rel_escala": 0.499967222810593
+    "max_abs": 0.008462145924568176,
+    "max_rel_escala": 0.49984985284283295
   },
   "gerado_por": "quantizacao/ptq/w8a32.py",
   "rltools_fork": null

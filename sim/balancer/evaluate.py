@@ -38,21 +38,31 @@ class CheckpointPolicy:
     Não usa rltools.load_checkpoint: a inferência do pip 2.2.1 avalia a td3_sampling fora do
     Mode<Evaluation> e soma ruído N(0, 0,1²) à ação (ver tools/policy_lib.cpp).
     arm_opt=True usa o kernel denso do firmware (devices::arm::OPT) compilado para x86-64.
+    define: o "define" do artefato.json (ex.: POLICY_W8A32), passado como -D (contrato §7).
     """
 
-    def __init__(self, path, arm_opt=False):
+    def __init__(self, path, arm_opt=False, define=None):
         import ctypes
         import hashlib
         import subprocess
         run_dir = os.path.dirname(os.path.abspath(path))
-        with open(path, "rb") as f:
-            digest = hashlib.sha1(f.read()).hexdigest()[:12]
-        so = os.path.join(run_dir, f"policy_{digest}{'_arm' if arm_opt else ''}.so")
+        lib = os.path.join(HERE, "tools", "policy_lib.cpp")
+        # O .so é reaproveitado pelo nome: o hash cobre o checkpoint e o código que o compila
+        # (policy_lib.cpp e o kernel W8A32), senão um kernel editado reusaria um .so velho.
+        h = hashlib.sha1()
+        for src in (path, lib, os.path.join(FORK_INCLUDE, "rl_tools/nn/layers/dense/operations_w8a32.h")):
+            if os.path.exists(src):
+                with open(src, "rb") as f:
+                    h.update(f.read())
+        tag = ("_arm" if arm_opt else "") + (f"_{define}" if define else "")
+        so = os.path.join(run_dir, f"policy_{h.hexdigest()[:12]}{tag}.so")
         if not os.path.exists(so):
             cmd = ["g++", "-std=c++17", "-O3", "-shared", "-fPIC", f"-I{FORK_INCLUDE}", f"-I{run_dir}",
-                   os.path.join(HERE, "tools", "policy_lib.cpp"), "-o", so]
+                   lib, "-o", so]
             if arm_opt:
                 cmd[3:3] = ["-ffast-math", "-DHOST_ARM_OPT"]
+            if define:
+                cmd[3:3] = [f"-D{define}"]
             subprocess.run(cmd, check=True)
         self.lib = ctypes.CDLL(so)
         self.lib.policy_evaluate.argtypes = [ctypes.POINTER(ctypes.c_float)] * 2

@@ -15,7 +15,7 @@ de validação.
 
 **Como cada tarefa foi feita (teoria e implementação):** [`IMPLEMENTACAO.md`](IMPLEMENTACAO.md).
 
-**Política:** ator TD3 `td3_s0` ([`app/src/checkpoint.h`](../../app/src/checkpoint.h)), MLP
+**Política:** ator TD3 `td3_s1_40k` (até 28/11/2026, `td3_s0`; [`app/src/checkpoint.h`](../../app/src/checkpoint.h)), MLP
 8→32→32→1 (FAST_TANH, FAST_TANH, TANH) + `td3_sampling` (clamp). 1312 pesos e 65 bias.
 
 **Esquema W8A32:** por linha (canal de saída), simétrico,
@@ -72,18 +72,18 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 **Depende:** #1. **Desbloqueia:** #8 (as variantes `_deq` já são avaliáveis), #9.
 
 ### #3 Tipo `QuantizedW8A32` no fork — `dev-a` `rltools`
-- [ ] `nn/capability/capability.h`: `Forward<DYN, CONST, PARAMETER_TYPE = nn::parameters::Plain>`, com o `CHANGE_PARAMETERS` preservando o tipo
-- [ ] `nn/parameters/quantized_w8a32.h` (novo): `Specification` = alias do `Plain::Specification`; `Instance` = `Plain::Instance` para Biases e struct `{values int8, scales float}` para Weights
-- [ ] o `checkpoint.h` do `w8a32_b8_row` (#2) compila no host (`DefaultCPU` e `-DHOST_ARM_OPT`) e no Zephyr (Z1), com `RL_TOOLS_DISABLE_DYNAMIC_MEMORY_ALLOCATIONS`
-- [ ] o build float atual continua PASS
+- [x] `nn/capability/capability.h`: `Forward<DYN, CONST, PARAMETER_TYPE = nn::parameters::Plain>`, com o `CHANGE_PARAMETERS` preservando o tipo
+- [x] `nn/parameters/quantized_w8a32.h` (novo): `Specification` = alias do `Plain::Specification`; `Instance` = `Plain::Instance` para Biases e struct `{values int8, scales float}` para Weights
+- [x] o `checkpoint.h` do `w8a32_b8_row` (#2) compila no host (`DefaultCPU` e `-DHOST_ARM_OPT`) e no Zephyr (Z1), com `RL_TOOLS_DISABLE_DYNAMIC_MEMORY_ALLOCATIONS`
+- [x] o build float atual continua PASS
 
 **Depende:** #1 (#2 para o header real; antes disso, um trecho escrito à mão).
 
 ### #4 `evaluate` W8A32 no fork — `dev-a` `rltools`
 `nn/layers/dense/operations_w8a32.h` (novo).
-- [ ] dois overloads com o mesmo corpo: `DEVICE&` genérico e `devices::arm::OPT&`, ambos para `LayerForward` com `QuantizedW8A32`
-- [ ] corpo = laço do `opt.h` (mesma ordem, desenrolado 4×, sem intrínsecas) com `acc += (float)q · x`, depois `acc = acc · scale[r] + bias[r]` e a mesma ativação
-- [ ] **oráculo (H2):** `rlt::evaluate` de cada `w8a32_*` contra o `opt.h` no `deq` do mesmo método (`w8a32_b8_row` × `deq_b8_row`, `w8a32_b8_row_gptq` × `deq_b8_row_gptq`), max \|Δ\| ≤ 1e-5, com `DefaultCPU` e com `-DHOST_ARM_OPT -ffast-math`, nas obs do `reference.h` e em 1000 obs aleatórias
+- [x] dois overloads com o mesmo corpo: `DEVICE&` genérico e `devices::arm::OPT&`, ambos para `LayerForward` com `QuantizedW8A32`
+- [x] corpo = laço do `opt.h` (mesma ordem, desenrolado 4×, sem intrínsecas) com `acc += (float)q · x`, depois `acc = acc · scale[r] + bias[r]` e a mesma ativação
+- [x] **oráculo (H2):** `rlt::evaluate` de cada `w8a32_*` contra o `opt.h` no `deq` do mesmo método (`w8a32_b8_row` × `deq_b8_row`, `w8a32_b8_row_gptq` × `deq_b8_row_gptq`), max \|Δ\| ≤ 1e-5, com `DefaultCPU` e com `-DHOST_ARM_OPT -ffast-math`, nas obs do `reference.h` e em 1000 obs aleatórias
 
 **Depende:** #3.
 
@@ -106,9 +106,9 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 **Depende:** #1.
 
 ### #7 `policy_lib.cpp` e referência para qualquer artefato — `dev-b` `validacao`
-- [ ] `sim/balancer/tools/policy_lib.cpp`: com `POLICY_W8A32`, inclui `operations_w8a32.h`; o `CheckpointPolicy` repassa o define
-- [ ] `gen_reference`: gera o `reference.h` dentro do diretório do artefato ([contrato §6](../CONTRATO.md#6-referência-referenceh-dev-b)), reaproveitando o `write_reference` do `train_td3.py`
-- [ ] float: o `reference.h` gerado bate com o atual (`app/src/reference.h`)
+- [x] `sim/balancer/tools/policy_lib.cpp`: com `POLICY_W8A32`, inclui `operations_w8a32.h`; o `CheckpointPolicy` repassa o define
+- [x] `gen_reference`: gera o `reference.h` dentro do diretório do artefato ([contrato §6](../CONTRATO.md#6-referência-referenceh-dev-b)), reaproveitando o `write_reference` do `train_td3.py`
+- [x] float: o `reference.h` gerado bate com o atual (`app/src/reference.h`)
 
 **Depende:** #1.
 

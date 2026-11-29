@@ -4,7 +4,7 @@
  * Este é o único arquivo do projeto que inclui o RLtools. Ele expõe a ABI C
  * declarada em policy.h.
  *
- * Política: ator TD3 do robô balancer (sim/balancer, run td3_s0), modelo
+ * Política: ator TD3 do robô balancer (sim/balancer, run td3_s1_40k), modelo
  * sequential(mlp 8 -> 32 -> 32 -> 1, td3_sampling). Não há camada standardize:
  * a escala da observação é fixa e fica a cargo de quem monta a observação
  * (sim/balancer/balancer/interface.py).

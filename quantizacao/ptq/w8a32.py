@@ -56,7 +56,7 @@ import sys
 
 import numpy as np
 
-from weights import ACTIVATIONS, APP_SRC, BALANCER, ROOT, forward, load_checkpoint, load_reference
+from weights import ACTIVATIONS, APP_SRC, BALANCER, ROOT, RUN, forward, load_checkpoint, load_reference
 
 SRC = os.path.join(APP_SRC, "checkpoint.h")
 ARTEFATOS = os.path.join(ROOT, "quantizacao", "artefatos")
@@ -286,7 +286,7 @@ def manifest(id, tipo, layers, qs=None, gran=None, metodo=None):
         "id": id,
         "tipo": tipo,
         "define": "POLICY_W8A32" if tipo == "w8a32" else None,
-        "origem": {"run": "td3_s0", "sha1": hashlib.sha1(open(SRC, "rb").read()).hexdigest()[:12]},
+        "origem": {"run": RUN, "sha1": hashlib.sha1(open(SRC, "rb").read()).hexdigest()[:12]},
         "quantizacao": {"bits": BITS, "granularidade": gran, "metodo": metodo} if qs else None,
         "calibracao": {"seed0": CALIB_SEED0, "episodios": CALIB_EPISODES} if metodo == "gptq_bc" else None,
         "bytes_parametros": n_w + 8 * n_b if tipo == "w8a32" else 4 * (n_w + n_b),  # int8 + escalas + bias

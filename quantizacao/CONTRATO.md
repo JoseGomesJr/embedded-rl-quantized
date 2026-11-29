@@ -10,13 +10,14 @@ Caminhos do RLtools são relativos a `rl-tools/include/rl_tools/` (fork `JoseGom
 
 | Item | Valor |
 |---|---|
-| Run | `td3_s0` (ator TD3 do balancer, rltools pip 2.2.1) |
-| Arquivo | `app/src/checkpoint.h` (igual a `sim/balancer/out/td3_s0/checkpoint.h`) |
-| sha1 (12) | `9a499535a830` |
+| Run | `td3_s1_40k` (ator TD3 do balancer, rltools pip 2.2.1; seed de treino 1, checkpoint do passo 40 000, escolhido nas seeds 40000+; ver `sim/balancer/out/td3_s1_40k/ORIGEM.md`) |
+| Arquivo | `app/src/checkpoint.h` (igual a `sim/balancer/out/td3_s1_40k/checkpoint.h`) |
+| sha1 (12) | `b574e1fe797d` |
+| Até 28/11/2026 | `td3_s0` (sha1 `9a499535a830`); os resultados anteriores a essa data são dela |
 | Modelo | sequential(MLP 8 → 32 → 32 → 1 com FAST_TANH, FAST_TANH, TANH; `td3_sampling`) |
 | Parâmetros | 1312 pesos e 65 bias, float32 (5508 B) |
 
-Se a política de origem mudar, todos os artefatos e referências são regerados.
+Se a política de origem mudar, todos os artefatos e referências são regerados. Seeds de **seleção** de checkpoint: 40000+ (separadas de avaliação, referência e calibração).
 
 ## 2. O que é um artefato
 
@@ -51,7 +52,7 @@ kernel é o mesmo para as duas `w8a32_*`: muda só o conteúdo de `q`, `s` e dos
   "id": "w8a32_b8_row",
   "tipo": "w8a32",                    // "float" | "deq" | "w8a32"
   "define": "POLICY_W8A32",           // null para "float" e "deq"
-  "origem": {"run": "td3_s0", "sha1": "9a499535a830"},
+  "origem": {"run": "td3_s1_40k", "sha1": "b574e1fe797d"},
   "quantizacao": {"bits": 8, "granularidade": "row", "metodo": "max"},  // null para "float"; metodo: "max" | "gptq_bc"
   "calibracao": null,                 // gptq_bc: {"seed0": 30000, "episodios": 10}
   "bytes_parametros": 1832,           // pesos + escalas + bias, como gravados

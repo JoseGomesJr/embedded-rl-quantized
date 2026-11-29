@@ -3,8 +3,8 @@
   "tipo": "w8a32",
   "define": "POLICY_W8A32",
   "origem": {
-    "run": "td3_s0",
-    "sha1": "9a499535a830"
+    "run": "td3_s1_40k",
+    "sha1": "b574e1fe797d"
   },
   "quantizacao": {
     "bits": 8,
@@ -17,8 +17,8 @@
   },
   "bytes_parametros": 1832,
   "erro_pesos": {
-    "max_abs": 0.030090786516666412,
-    "max_rel_escala": 1.375944527612726
+    "max_abs": 0.012286024168133736,
+    "max_rel_escala": 2.0428700011873437
   },
   "gerado_por": "quantizacao/ptq/w8a32.py",
   "rltools_fork": "b32d9985c65a5e098a6bbf190fd994962d288b99"

@@ -7,7 +7,7 @@
  * camada td3_sampling então soma ruído N(0, 0,1²) à ação.
  *
  *   g++ -std=c++17 -O3 -shared -fPIC -I rl-tools/include -I out/<run> tools/policy_lib.cpp -o policy.so
- *   (com -DHOST_ARM_OPT -ffast-math: o kernel denso do firmware)
+ *   (com -DHOST_ARM_OPT -ffast-math: o kernel denso do firmware; com -DPOLICY_W8A32: checkpoint W8A32)
  */
 
 #ifdef HOST_ARM_OPT
@@ -16,6 +16,9 @@
 #else
 #include <rl_tools/operations/cpu.h>
 #include <rl_tools/nn/layers/dense/operations_cpu.h>
+#endif
+#ifdef POLICY_W8A32  /* densa com pesos int8 (QuantizedW8A32); convive com o opt.h pelo overload arm::OPT */
+#include <rl_tools/nn/layers/dense/operations_w8a32.h>
 #endif
 #include <rl_tools/nn/layers/td3_sampling/operations_generic.h>
 #include <rl_tools/nn_models/mlp/operations_generic.h>
