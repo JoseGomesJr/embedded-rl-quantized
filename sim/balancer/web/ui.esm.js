@@ -9,7 +9,6 @@
 // parameters: {r, l, body_height, v_bat, action_delay, ...}             (gravados por balancer/extrack.py)
 // action:     [a], duty normalizado em [-1, 1]
 
-const THETA_LIMIT = 40 * Math.PI / 180;
 const VIEW_WIDTH_M = 0.7;          // largura do mundo visível (m)
 
 export async function init(canvas, options) {
@@ -86,7 +85,8 @@ export async function render(ui_state, parameters, state, action) {
 
     ctx.fillStyle = c.bg;
     ctx.fillRect(0, 0, W, H);
-    if (Math.abs(theta) > THETA_LIMIT) {
+    const fallen = state.fallen ?? false;  // queda = voltou à haste (env.py)
+    if (fallen) {
         ctx.fillStyle = c.fall;
         ctx.fillRect(0, 0, W, H);
     }
@@ -213,10 +213,10 @@ export async function render(ui_state, parameters, state, action) {
         `x = ${x.toFixed(3)} m   ẋ = ${(state.x_dot || 0).toFixed(2)} m/s`,
     ];
     lines.forEach((t, i) => ctx.fillText(t, 16, 16 + fs * (i + 1) * 1.25));
-    if (Math.abs(theta) > THETA_LIMIT) {
+    if (fallen) {
         ctx.fillStyle = c.force;
         ctx.font = `bold ${Math.round(fs * 1.3)}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText('QUEDA (|θ| > 40°)', W / 2, H * 0.2);
+        ctx.fillText('QUEDA (voltou à haste)', W / 2, H * 0.2);
     }
 }

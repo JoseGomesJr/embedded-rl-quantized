@@ -18,6 +18,8 @@ import csv
 import datetime
 import json
 import math
+import random
+import subprocess
 import os
 import sys
 import time
@@ -123,7 +125,30 @@ def main():
     ap.add_argument("--no-extrack", action="store_true")
     ap.add_argument("--extrack-episodes", type=int, default=5, help="episódios gravados por avaliação")
     ap.add_argument("--extrack-checkpoints", action="store_true", help="grava checkpoint.h a cada avaliação")
+    ap.add_argument("--seeds", type=lambda s: [int(x) for x in s.split(",")],
+                    help="ex.: 1,2,3 — um processo por seed, em paralelo (o rltools usa um núcleo por run)")
+    ap.add_argument("--seeds-auto", type=int, metavar="N",
+                    help="como --seeds, com N seeds sorteadas em 0–9999 (fora das faixas de avaliação, "
+                         "referência, calibração e seleção, 10000+)")
     args = ap.parse_args()
+
+    if args.seeds_auto:
+        args.seeds = sorted(random.sample(range(10_000), args.seeds_auto))
+    if args.seeds:
+        # compila uma vez aqui, para os filhos acharem o cache em vez de compilarem ao mesmo tempo
+        TD3(lambda **kw: make(**kw), interface_name="balancer", enable_evaluation=False,
+            **td3_hyperparameters(args))
+        flag = "--seeds-auto" if args.seeds_auto else "--seeds"
+        i = sys.argv.index(flag)
+        rest = sys.argv[1:i] + sys.argv[i + 2:]
+        procs = [subprocess.Popen([sys.executable, __file__, *rest, "--seed", str(s)]
+                                  + (["--name", f"{args.name}_s{s}"] if args.name else []))
+                 for s in args.seeds]
+        codes = [p.wait() for p in procs]
+        print("\nseeds:", ",".join(map(str, args.seeds)))
+        for s, c in zip(args.seeds, codes):
+            print(f"  s{s}: {'ok' if c == 0 else f'falhou ({c})'}")
+        sys.exit(max(codes))
 
     run = args.name or datetime.datetime.now().strftime(f"%Y-%m-%d_%H-%M-%S_td3_s{args.seed}")
     out = os.path.join(args.out, run)
@@ -161,7 +186,7 @@ def main():
             xr.append_return(step, summary, [r["return"] for r in results])
             if args.extrack_checkpoints and step > 0:
                 xr.write_checkpoint(step, fix_checkpoint(state.export_policy()))
-        print(f"[{step:>7d}] {elapsed:6.0f}s  sucesso {summary['success']:.2f}  "
+        print(f"s{args.seed} [{step:>7d}] {elapsed:6.0f}s  sucesso {summary['success']:.2f}  "
               f"retorno {summary['return']:7.1f}  rms θ {summary['rms_theta_deg']:5.2f}°  "
               f"|x| {summary['final_abs_x']:.3f}", flush=True)
 

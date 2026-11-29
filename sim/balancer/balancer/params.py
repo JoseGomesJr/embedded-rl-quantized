@@ -32,6 +32,12 @@ class Params:
     J_rotor: float = 1.0e-6        # kg m^2, rotor de UM motor 520 (antes da redução), E
     h_imu: float = 0.04            # m, altura do MPU6050 acima do eixo, E
 
+    # --- hastes de apoio (uma na frente, outra atrás, na base do corpo) -------
+    theta_rest: float = math.radians(30.0)  # rad, |θ| em que a haste toca o chão, E: o firmware Yahboom levanta da base, e no modelo o YahboomController só levanta com θ_rest ≲ 32°
+    strut_mu: float = 0.5          # atrito haste-chão, E
+    strut_k: float = 250.0         # N m/rad, rigidez do contato (numérica: ~30 Hz, afunda ~0,1°)
+    strut_c: float = 1.9           # N m s/rad, amortecimento do contato (ζ ≈ 0,7)
+
     # --- motor + redução (por motor; são dois em paralelo) ------------------
     gear: float = 30.0             # C [mot][fw] Reduction_Ratio
     v_nom: float = 12.0            # V, tensão nominal do datasheet, C [mot]
@@ -103,6 +109,8 @@ class Randomization:
     gyro_noise_rel: tuple = (0.5, 2.0)
     acc_noise_rel: tuple = (0.5, 2.0)
     action_delay_choices: tuple = (0, 1)
+    theta_rest_abs: tuple = (math.radians(28.0), math.radians(32.0))
+    strut_mu_abs: tuple = (0.3, 0.8)
     force_bias_std: float = 0.1              # N
     push_prob: float = 0.004                 # ~1 empurrão a cada 1,25 s
     push_std: float = 1.0                    # N
@@ -129,6 +137,8 @@ def sample_params(rng: np.random.Generator, base: Params = NOMINAL,
         gyro_noise=base.gyro_noise * u(rand.gyro_noise_rel),
         acc_noise=base.acc_noise * u(rand.acc_noise_rel),
         action_delay=int(rng.choice(rand.action_delay_choices)),
+        theta_rest=u(rand.theta_rest_abs),
+        strut_mu=u(rand.strut_mu_abs),
         force_bias=float(rng.normal(0.0, rand.force_bias_std)),
         push_prob=rand.push_prob,
         push_std=rand.push_std,

@@ -19,6 +19,9 @@ horizontal F no CG do corpo:
   M12 = M l cosθ − J_m/r
   M22 = I_b + M l² + J_m
 
+Com |θ| > θ_rest, as hastes de apoio tocam o chão: torque de contato em θ e atrito haste-chão
+(ver derivatives).
+
 Tudo em `math` escalar: para 4 estados, é bem mais rápido que numpy.
 """
 
@@ -26,6 +29,8 @@ import math
 
 from .params import Params, G
 from .actuator import axle_torque
+
+STRUT_EPS = 0.02  # m/s; suavização do sinal do atrito haste-chão (estável com RK4 a 1 ms)
 
 
 def derivatives(s, v_motor, force, p: Params):
@@ -50,6 +55,20 @@ def derivatives(s, v_motor, force, p: Params):
     m22 = p.I_b + M * l * l + Jm
     b1 = M * l * sn * thd * thd + tau / r + force
     b2 = M * G * l * sn - tau + force * l * c
+
+    # Hastes de apoio: a ponta fica a d = r/sin(θ_rest) do eixo, na frente (θ > 0) ou atrás (θ < 0),
+    # e toca o chão em |θ| = θ_rest. Contato por penalidade (mola + amortecedor, só compressivo);
+    # a normal N tem braço r/tan(θ_rest) em torno do eixo; o atrito −μN·sinal(v_ponta) age na ponta,
+    # com v_ponta = ẋ − r·θ̇ e torque generalizado −r·F (iguais para as duas hastes).
+    pen = abs(th) - p.theta_rest
+    if pen > 0.0:
+        sg = 1.0 if th > 0.0 else -1.0
+        t_c = p.strut_k * pen + p.strut_c * thd * sg
+        if t_c > 0.0:
+            b2 -= sg * t_c
+            f = -p.strut_mu * (t_c * math.tan(p.theta_rest) / r) * math.tanh((xd - r * thd) / STRUT_EPS)
+            b1 += f
+            b2 -= r * f
 
     det = m11 * m22 - m12 * m12
     xdd = (m22 * b1 - m12 * b2) / det

@@ -12,7 +12,6 @@ from PIL import Image, ImageDraw
 W, H = 640, 360
 VIEW_WIDTH_M = 0.7
 BODY_H, BODY_W = 0.15, 0.08
-THETA_LIMIT = math.radians(40)
 
 C = dict(bg=(255, 255, 255), ground=(74, 79, 87), tick=(196, 201, 208), text=(29, 33, 39),
          body=(40, 100, 216), cg=(217, 154, 0), wheel=(48, 53, 60), est=(230, 97, 0),
@@ -34,7 +33,8 @@ def draw_frame(state: dict, action: float, params, t: float) -> np.ndarray:
     gy = int(H * 0.78)
     to_px = lambda wx: W / 2 + (wx - x) * s
 
-    img = Image.new("RGB", (W, H), C["fall"] if abs(th) > THETA_LIMIT else C["bg"])
+    fallen = state.get("fallen", False)
+    img = Image.new("RGB", (W, H), C["fall"] if fallen else C["bg"])
     d = ImageDraw.Draw(img)
 
     m = math.floor((x - VIEW_WIDTH_M) * 10) / 10
@@ -82,8 +82,8 @@ def draw_frame(state: dict, action: float, params, t: float) -> np.ndarray:
     txt = f"t = {t:.2f} s\ntheta = {deg(th):.1f} deg" + (f"   est = {deg(th_hat):.1f} deg" if th_hat is not None else "")
     txt += f"\nx = {x:.3f} m"
     d.multiline_text((16, 14), txt, fill=C["text"], spacing=4)
-    if abs(th) > THETA_LIMIT:
-        d.text((W / 2 - 50, H * 0.2), "QUEDA (|theta| > 40)", fill=C["force"])
+    if fallen:
+        d.text((W / 2 - 50, H * 0.2), "QUEDA (voltou a haste)", fill=C["force"])
     return np.asarray(img)
 
 

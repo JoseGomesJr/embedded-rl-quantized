@@ -8,11 +8,12 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from balancer import NOMINAL, make  # noqa: E402
+from balancer import NOMINAL, InitRanges, make  # noqa: E402
 from balancer.dynamics import derivatives, linearize, rk4_step  # noqa: E402
 from balancer.sensors import Encoder  # noqa: E402
 
-FRICTIONLESS = replace(NOMINAL, coulomb=0.0, viscous=0.0)
+FRICTIONLESS = replace(NOMINAL, coulomb=0.0, viscous=0.0, theta_rest=math.inf)  # sem atrito e sem hastes
+NO_STRUTS = replace(NOMINAL, theta_rest=math.inf)
 
 
 def test_upright_is_equilibrium():
@@ -87,3 +88,88 @@ def test_observation_contract():
     assert env.spec.max_episode_steps == 1000
     obs, r, term, trunc, info = env.step(np.array([0.5], np.float32))
     assert obs[4] == pytest.approx(0.5)  # a_{t-1}
+
+
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_rests_on_strut(side):
+    """Apoiado na haste (frente ou trás) com o motor parado, o robô fica parado: θ ≈ θ_rest, x ≈ 0."""
+    s = (0.0, 0.0, side * NOMINAL.theta_rest, 0.0)
+    for _ in range(2000):
+        s = rk4_step(s, 0.0, 0.0, NOMINAL, 1e-3)
+    assert abs(s[2] - side * NOMINAL.theta_rest) < math.radians(0.3)
+    assert abs(s[0]) < 1e-3 and abs(s[1]) < 1e-3 and abs(s[3]) < 1e-3
+
+
+def test_struts_do_not_act_below_theta_rest():
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        s = (rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-0.99, 0.99) * NOMINAL.theta_rest, rng.uniform(-5, 5))
+        v = rng.uniform(-11, 11)
+        assert derivatives(s, v, 0.0, NOMINAL) == derivatives(s, v, 0.0, NO_STRUTS)
+
+
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_full_pwm_stands_up_from_strut(side):
+    """Como no firmware de fábrica: apoiado na haste, o PWM a pleno para o lado da inclinação leva o corpo à vertical."""
+    vmax = NOMINAL.pwm_limit * NOMINAL.v_bat
+    s = (0.0, 0.0, side * NOMINAL.theta_rest, 0.0)
+    for _ in range(2000):
+        s = rk4_step(s, side * vmax, 0.0, NOMINAL, 1e-3)
+        if abs(s[2]) < math.radians(5):
+            break
+    assert abs(s[2]) < math.radians(5)
+
+
+def test_reset_rests_on_strut_both_sides():
+    env = make(init=InitRanges(p_strut=1.0))
+    sides = set()
+    for seed in range(20):
+        env.reset(seed=seed)
+        x, xd, th, thd = env.unwrapped.s
+        assert abs(th) == env.unwrapped.p.theta_rest and xd == 0.0 and thd == 0.0
+        sides.add(th > 0)
+    assert sides == {True, False}
+
+
+def test_lying_on_strut_terminates_after_standup_window():
+    from balancer.env import STANDUP_STEPS
+    env = make(disturbances=False, init=InitRanges(p_strut=1.0))
+    env.reset(seed=0)
+    for t in range(1, STANDUP_STEPS + 2):
+        _, r, term, _, _ = env.step(np.array([0.0], np.float32))
+        assert r < 0  # sem bônus de sobrevivência na haste
+        if term:
+            break
+    assert term and t == STANDUP_STEPS + 1
+
+
+def test_chatter_costs_more_than_constant_action():
+    def total_reward(actions):
+        env = make(randomize=False, disturbances=False)
+        env.reset(seed=0, options={"state": (0.0, 0.0, 0.0, 0.0)})
+        return sum(env.step(np.array([a], np.float32))[1] for a in actions)
+    assert total_reward([0.3, -0.3] * 5) < total_reward([0.0] * 10) - 0.5
+
+
+def test_reset_mixes_strut_and_upright_starts():
+    env = make()
+    on_strut = []
+    for seed in range(40):
+        env.reset(seed=seed)
+        on_strut.append(abs(env.unwrapped.s[2]) == env.unwrapped.p.theta_rest)
+    assert any(on_strut) and not all(on_strut)
+
+
+def test_yahboom_stands_up_from_strut():
+    """O firmware de fábrica levanta o robô a partir da base: é o que fixa θ_rest ≈ 30° no modelo."""
+    from balancer.baselines import YahboomController
+    env = make(randomize=False, disturbances=False, init=InitRanges(p_strut=1.0))
+    ctrl = YahboomController()
+    for seed in (0, 1):  # um de cada lado
+        obs, _ = env.reset(seed=seed)
+        ctrl.reset()
+        for t in range(1000):
+            obs, _, term, trunc, _ = env.step(ctrl(obs))
+            if term or trunc:
+                break
+        assert not term and abs(env.unwrapped.s[2]) < math.radians(5)

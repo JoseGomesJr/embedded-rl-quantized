@@ -1,10 +1,57 @@
 # `deq_b8_row` × `deq_b8_row_gptq`: comparação em malha fechada
 
-Comparação pareada, em malha fechada, entre os dois métodos de quantização int8 por linha da
-política `td3_s0`, com o `float` como referência. É um diagnóstico do Dev A, feito antes da medição
-oficial do #8 (Dev B).
+Comparação pareada, em malha fechada, entre os dois métodos de quantização int8 por linha, com o
+`float` como referência. É um diagnóstico do Dev A, feito antes da medição oficial do #8 (Dev B).
+Foi feita em duas políticas de origem: a atual, `td3_s1_40k` (seção 0), e a anterior, `td3_s0`
+(seções 1–5).
 
-**Resultado em uma frase:** o `deq_b8_row` (método `max`) equilibra **melhor** que o
+## 0. Política atual: `td3_s1_40k` (28/11/2026)
+
+Mesmo método da seção 2 (300 episódios pareados, seeds 10000–10299, `arm_opt=True`), com os
+artefatos regerados a partir da `td3_s1_40k` (sha1 `b574e1fe797d`).
+
+**Resultado em uma frase:** nesta política, **as duas quantizações empatam com a float**. O sucesso é
+0,98 nos três, e o retorno difere menos de 0,1 %, abaixo do piso de ruído (0,11 %). O "ganho" do `max`
+na `td3_s0` não se repete, o que confirma a leitura da seção 4: foi sorte do arredondamento daquela
+política.
+
+| Métrica | `float` | `row` (`max`) | Δ row (p) | `gptq` | Δ gptq (p) |
+|---|---|---|---|---|---|
+| Sucesso | 0,980 | 0,980 | +0,0 p.p. (1,000) | 0,983 | +0,3 p.p. (1,000) |
+| Retorno | 946,4 | 946,0 | −0,3 ± 0,8 (**< 0,001**) | 946,9 | +0,6 ± 1,1 (**< 0,001**) |
+| RMS θ (°) | 3,756 | 3,708 | −0,048 ± 0,020 (**< 0,001**) | 3,759 | +0,004 ± 0,012 (**< 0,001**) |
+| \|x\| final (m) | 0,209 | 0,210 | +0,001 ± 0,003 (**0,038**) | 0,209 | −0,000 ± 0,001 (0,138) |
+| \|a\| médio | 0,322 | 0,320 | −0,002 ± 0,000 (**< 0,001**) | 0,322 | +0,001 ± 0,000 (**< 0,001**) |
+
+(p: McNemar no sucesso, Wilcoxon nas demais.) `row` × `gptq` diretamente: sucesso −0,3 p.p.
+(p = 1,0; 1 episódio discordante em 300), retorno −0,9 ± 1,3 (p = 0,024).
+
+Leitura:
+
+- **Em sucesso e retorno, nenhuma diferença que importe.** O sucesso não muda (nenhum ou 1 episódio
+  discordante em 300), e o retorno muda 0,03–0,06 %. O Wilcoxon acusa diferenças **sistemáticas**,
+  mas muito pequenas: com 300 episódios pareados, ele detecta até 0,05° de rms θ.
+- **O erro de quantização é ≈ 20× menor que na `td3_s0`.** Os pesos desta política são menores
+  (max |W − s·q| de 7,5e-3 contra 2,8e-2), e a ação do `max` difere da float em até 1,5e-3 nas obs do
+  `reference.h` (contra 3,0e-2).
+- **A vantagem do `gptq_bc` não se generaliza.** Nesta política, ele erra **mais** que o `max` na ação
+  (3,6e-3 contra 1,5e-3 nas 32 obs do `reference.h`), embora erre menos na saída de cada camada nas
+  entradas de calibração (o teste do #2b continua passando). Os dois empatam em malha fechada. Para
+  escolher um método "melhor", seriam necessárias mais políticas.
+- **Para a pesquisa:** numa política bem treinada, a PTQ int8 dos pesos (W8A32) não muda o controle
+  de forma mensurável em sucesso e retorno. É consistente com o QuaRL (int8 preserva o retorno na
+  maioria dos casos, com 2–5 % de erro médio) e com o Ferraro (empate na simulação). Aqui a
+  diferença fica abaixo do piso de ruído.
+
+Reproduzir: o mesmo comando da seção 2 (os artefatos em `quantizacao/artefatos/` já são os da
+`td3_s1_40k`).
+
+---
+
+As seções 1–5 são da política anterior, **`td3_s0`** (sha1 `9a499535a830`), e ficam como histórico.
+Os artefatos em `quantizacao/artefatos/` não são mais os dela.
+
+**Resultado em uma frase (`td3_s0`):** o `deq_b8_row` (método `max`) equilibra **melhor** que o
 `deq_b8_row_gptq` e que o próprio float, com significância estatística. O `gptq_bc` reproduz o float
 em sucesso e retorno. O ganho do `max` vem de um erro de quantização estruturado (um offset na ação),
 não de mérito do método.

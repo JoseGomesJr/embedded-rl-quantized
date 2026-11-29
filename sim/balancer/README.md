@@ -25,6 +25,7 @@ pytest -q tests                                     # sanidade da planta (equil�
 python evaluate.py --controller lqr                 # baseline LQR em 100 episódios randomizados
 python evaluate.py --controller yahboom             # controlador de fábrica da Yahboom
 python train_td3.py --seed 0 --steps 300000         # treina (~12 min); saída em out/<run>/
+python train_td3.py --seeds 1,2,3,4,5,6 --eval-every 5000 --extrack-checkpoints --name td3_struts  # um processo por seed, em paralelo; saída em out/td3_struts_s<seed>/
 python evaluate.py --controller all --checkpoint out/<run>/checkpoint.h --plot out/<run>/cmp.png
 ```
 
@@ -234,30 +235,43 @@ da `reward_functions/squared.h` do L2F:
 
 $$
 r_t = c - \left(w_\theta\theta_t^2 + w_{\dot\theta}\dot\theta_t^2 + w_x x_t^2 + w_{\dot x}\dot x_t^2
-+ w_a a_t^2 + w_{\Delta a}(a_t - a_{t-1})^2\right)
++ w_a a_t^2 + w_{\Delta a}(a_t - a_{t-1})^2 + w_{\Delta^2 a}(a_t - 2a_{t-1} + a_{t-2})^2\right)
 $$
 
 | Termo | Peso | Papel |
 |---|---|---|
-| $c$ | 1,0 | bônus de sobrevivência; cair zera toda a recompensa futura, então manter-se em pé domina |
+| $c$ | 1,0 | bônus de sobrevivência, **só fora da haste**; cair zera toda a recompensa futura, então manter-se em pé domina, e ficar na haste ou arrastá-la nunca compensa |
 | $w_\theta$ | 1,0 | ficar em pé |
 | $w_{\dot\theta}$ | 0,05 | amortecer a oscilação |
 | $w_x$ | 0,5 | segurar a posição |
 | $w_{\dot x}$ | 0,1 | não derivar |
 | $w_a$ | 0,01 | esforço |
 | $w_{\Delta a}$ | 0,1 | suavidade, contra chattering no PWM |
+| $w_{\Delta^2 a}$ | 0,1 | tremor: vale zero numa rampa (a manobra de levantar) e $4A$ num PWM que alterna $\pm A$ a cada passo |
+
+O $w_{\Delta a}$ sozinho deixava o tremor barato: um PWM alternando $\pm 0{,}3$ custava 0,036 por passo
+(3,6 % do bônus). Com o $w_{\Delta^2 a}$, custa 0,18. A `td3_s0` tremia: o $\Delta a$ trocava de sinal em
+53 % dos passos. O `evaluate.py` mede o tremor como `mean_abs_da` (média de $|a_t - a_{t-1}|$).
 
 Todos os termos usam grandezas que os sensores estimam. No RL online, o host calcula $r_t$ a
 partir das observações enviadas pela placa.
 
 ## Estado inicial
 
-| Variável | Distribuição |
-|---|---|
-| $\theta_0$ | $\mathcal U(-0{,}3;\ 0{,}3)$ rad |
-| $\dot\theta_0$ | $\mathcal U(-1;\ 1)$ rad/s |
-| $x_0$ | $\mathcal U(-0{,}2;\ 0{,}2)$ m |
-| $\dot x_0$ | $\mathcal U(-0{,}3;\ 0{,}3)$ m/s |
+Metade dos episódios (`InitRanges.p_strut = 0,5`) parte **apoiada na haste**, e a outra metade parte **perto da vertical**:
+
+| Variável | Na haste | Perto da vertical |
+|---|---|---|
+| $\theta_0$ | $\pm\theta_{rest}$, lado sorteado | $\mathcal U(-0{,}3;\ 0{,}3)$ rad |
+| $\dot\theta_0$ | 0 | $\mathcal U(-1;\ 1)$ rad/s |
+| $x_0$ | $\mathcal U(-0{,}2;\ 0{,}2)$ m | $\mathcal U(-0{,}2;\ 0{,}2)$ m |
+| $\dot x_0$ | 0 | $\mathcal U(-0{,}3;\ 0{,}3)$ m/s |
+
+$\theta_{rest}$ vale 30° e é randomizado em [28°; 32°]. O valor foi deduzido do firmware de fábrica,
+que levanta o robô a partir da base: com os motores ligados, o PD satura na direção da inclinação.
+No modelo, o `YahboomController` levanta e equilibra com $\theta_{rest}$ entre 28° e 32°, e falha a
+partir de 34°. A 30°, o PWM a pleno para o lado da inclinação leva o corpo à vertical em cerca de
+0,2 s.
 
 O Kalman começa convergido ($\hat\theta_0 = \theta_0 + \mathcal N(0, 0{,}02^2)$) e o histórico de ações
 começa zerado.
@@ -284,7 +298,7 @@ começa zerado.
 
 | Tipo | Condição | `d` no alvo do TD3 |
 |---|---|---|
-| Terminação | $\lvert\theta\rvert > 40°$ (corte de segurança do firmware) ou $\lvert x\rvert > 1$ m | 1 (sem bootstrap) |
+| Terminação | queda: voltar à haste ($\lvert\theta\rvert \ge \theta_{rest} - 1°$) depois de ter saído dela, ou continuar na haste depois de 200 ms (`STANDUP_STEPS`; o Yahboom e o LQR saem em 35 ms de mediana e 60 ms no máximo, arrastando 0,3 cm); ou $\lvert x\rvert > 1$ m | 1 (sem bootstrap) |
 | Truncamento | 1000 passos (5 s) | 0 (com bootstrap) |
 
 Na ponte Python do rltools, o truncamento é feito pelo próprio laço C++, a partir de

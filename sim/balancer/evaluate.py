@@ -125,6 +125,7 @@ def run_episode(env, ctrl, seed):
         "rms_theta_deg": math.degrees(float(np.sqrt(np.mean(th ** 2)))),
         "final_abs_x": abs(traj["x"][-1]),
         "mean_abs_a": float(np.mean(np.abs(traj["a"]))),
+        "mean_abs_da": float(np.mean(np.abs(np.diff(traj["a"], prepend=0.0)))),  # tremor do PWM
     }, traj
 
 
@@ -136,6 +137,7 @@ def _state(info, obs):
         "theta": round(info["theta"], 5), "theta_dot": round(info["theta_dot"], 5),
         "theta_hat": round(float(obs[0]) * interface.THETA_SCALE, 5),
         "force": round(info["force"], 4), "v_motor": round(info["v_motor"], 4),
+        "fallen": info["fallen"],
     }
 
 
@@ -177,12 +179,12 @@ def main():
         table[name] = summary
         all_trajs[name] = trajs
 
-    hdr = f"{'controlador':<12}{'sucesso':>9}{'retorno':>10}{'rms θ (°)':>11}{'|x| final':>11}{'|a| médio':>11}"
+    hdr = f"{'controlador':<12}{'sucesso':>9}{'retorno':>10}{'rms θ (°)':>11}{'|x| final':>11}{'|a| médio':>11}{'|Δa| médio':>12}"
     print(hdr)
     print("-" * len(hdr))
     for name, s in table.items():
         print(f"{name:<12}{s['success']:>9.2f}{s['return']:>10.1f}{s['rms_theta_deg']:>11.2f}"
-              f"{s['final_abs_x']:>11.3f}{s['mean_abs_a']:>11.3f}")
+              f"{s['final_abs_x']:>11.3f}{s['mean_abs_a']:>11.3f}{s['mean_abs_da']:>12.4f}")
 
     if args.json:
         with open(args.json, "w") as f:

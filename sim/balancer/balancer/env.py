@@ -20,7 +20,8 @@ from .params import NOMINAL, DEFAULT_RANDOMIZATION, Params, Randomization, sampl
 from .sensors import Encoder, Imu, KalmanAngle, accel_angle
 
 MAX_EPISODE_STEPS = 1000          # 5 s a 200 Hz
-THETA_LIMIT = math.radians(40.0)  # corte do firmware Yahboom
+STRUT_MARGIN = math.radians(1.0)  # |θ| ≥ θ_rest − margem conta como apoiado na haste (= queda, depois de levantar)
+STANDUP_STEPS = 40                # 200 ms para sair da haste: ~3× o pior caso do Yahboom/LQR (60 ms; mediana 35 ms)
 X_LIMIT = 1.0                     # m
 
 
@@ -33,11 +34,14 @@ class RewardWeights:
     x_dot: float = 0.1
     action: float = 0.01
     action_rate: float = 0.1
+    action_jerk: float = 0.1  # (a − 2a₋₁ + a₋₂)²: zero numa rampa, alto no tremor que alterna o PWM
 
 
 @dataclass(frozen=True)
 class InitRanges:
-    theta: float = 0.3      # rad, uniforme em ±
+    """Com prob. p_strut, o robô parte parado apoiado na haste (θ = ±θ_rest); senão, perto da vertical."""
+    p_strut: float = 0.5
+    theta: float = 0.3      # rad, uniforme em ± (partida perto da vertical)
     theta_dot: float = 1.0  # rad/s
     x: float = 0.2          # m
     x_dot: float = 0.3      # m/s
@@ -89,11 +93,18 @@ class BalancerEnv(gym.Env):
             s = tuple(float(v) for v in options["state"])
         else:
             ir = self.init_ranges
-            s = (rng.uniform(-ir.x, ir.x), rng.uniform(-ir.x_dot, ir.x_dot),
-                 rng.uniform(-ir.theta, ir.theta), rng.uniform(-ir.theta_dot, ir.theta_dot))
+            if rng.random() < ir.p_strut:
+                side = 1.0 if rng.random() < 0.5 else -1.0
+                s = (rng.uniform(-ir.x, ir.x), 0.0, side * p.theta_rest, 0.0)
+            else:
+                s = (rng.uniform(-ir.x, ir.x), rng.uniform(-ir.x_dot, ir.x_dot),
+                     rng.uniform(-ir.theta, ir.theta), rng.uniform(-ir.theta_dot, ir.theta_dot))
         self.s = s
         self.t = 0
+        self.up = abs(s[2]) < p.theta_rest - STRUT_MARGIN
+        self.fallen = False
         self.prev_action = 0.0
+        self.prev2_action = 0.0
         self.push_force = 0.0
         self.push_left = 0
 
@@ -148,23 +159,28 @@ class BalancerEnv(gym.Env):
         obs = self._observe(xdd, thdd)
 
         x, xd, th, thd = s
+        on_strut = abs(th) >= p.theta_rest - STRUT_MARGIN
         w = self.w
         cost = (w.theta * th * th + w.theta_dot * thd * thd + w.x * x * x + w.x_dot * xd * xd
-                + w.action * a * a + w.action_rate * (a - self.prev_action) ** 2)
-        reward = w.c - cost
-        self.prev_action = a
+                + w.action * a * a + w.action_rate * (a - self.prev_action) ** 2
+                + w.action_jerk * (a - 2.0 * self.prev_action + self.prev2_action) ** 2)
+        reward = (0.0 if on_strut else w.c) - cost  # sem bônus na haste: ficar nela ou arrastá-la nunca compensa
+        self.prev2_action, self.prev_action = self.prev_action, a
         self._last_obs, self._last_action = obs, a
         if self.render_mode == "human":
             self.render()
 
-        terminated = bool(abs(th) > THETA_LIMIT or abs(x) > X_LIMIT
+        # queda = voltar à haste depois de levantar; na partida apoiada, até STANDUP_STEPS para sair dela
+        self.up = self.up or not on_strut
+        self.fallen = on_strut and (self.up or self.t > STANDUP_STEPS)
+        terminated = bool(self.fallen or abs(x) > X_LIMIT
                           or not all(math.isfinite(v_) for v_ in s))
         return obs, float(reward), terminated, False, self._info(v, force)
 
     def _info(self, v_motor, force=0.0):
         x, xd, th, thd = self.s
         return {"x": x, "x_dot": xd, "theta": th, "theta_dot": thd,
-                "v_motor": v_motor, "force": force, "t": self.t}
+                "v_motor": v_motor, "force": force, "t": self.t, "fallen": self.fallen}
 
 
     # ------------------------------------------------------------------
@@ -176,7 +192,7 @@ class BalancerEnv(gym.Env):
         from . import interface
         x, xd, th, thd = self.s
         state = {"x": x, "theta": th, "force": getattr(self, "push_force", 0.0) if self.push_left > 0 else 0.0,
-                 "theta_hat": float(self._last_obs[0]) * interface.THETA_SCALE}
+                 "theta_hat": float(self._last_obs[0]) * interface.THETA_SCALE, "fallen": self.fallen}
         frame = draw_frame(state, self._last_action, self.p, self.t * self.p.dt_ctrl)
         if self.render_mode == "rgb_array":
             return frame
