@@ -53,7 +53,7 @@ python -m pytest quantizacao/ptq sim/balancer/tests
 cd sim/balancer && python evaluate.py --controller td3 --checkpoint out/td3_s0/checkpoint.h && cd -
 
 # self-test no host (da raiz do repo)
-g++ -std=c++17 -O3 -I rl-tools/include host-selftest/main.cpp -o /tmp/hs && /tmp/hs
+g++ -std=c++17 -O3 -I rl-tools/include -I quantizacao/artefatos/float host-selftest/main.cpp -o /tmp/hs && /tmp/hs
 
 # firmware (do topdir do west)
 west build -b mini_stm32h743 embedded-rl-quantized/app -d build/stm32

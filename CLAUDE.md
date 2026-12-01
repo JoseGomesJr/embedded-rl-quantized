@@ -76,7 +76,7 @@ python quantizacao/ptq/w8a32.py [--emit-deq] [--emit]   # sem flag: tabela de er
 cd sim/balancer && python evaluate.py --controller td3 --checkpoint out/td3_s0/checkpoint.h
 
 # host-selftest (da raiz)
-g++ -std=c++17 -O3 -I rl-tools/include host-selftest/main.cpp -o /tmp/hs && /tmp/hs
+g++ -std=c++17 -O3 -I rl-tools/include -I quantizacao/artefatos/float host-selftest/main.cpp -o /tmp/hs && /tmp/hs
 #   variantes: -ffast-math; -ffast-math -DHOST_ARM_OPT (kernel opt.h do firmware em x86)
 
 # Zephyr (do topdir do west; ex.: ~/mestrado, que tem o Zephyr na mesma revisão)

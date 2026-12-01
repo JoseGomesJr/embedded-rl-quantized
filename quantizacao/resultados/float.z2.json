@@ -1,0 +1,19 @@
+{
+  "id": "float",
+  "clock_hz": 240000000,
+  "ciclos": {
+    "mediana": 11086,
+    "min": 11063,
+    "max": 11112,
+    "p99": 11110,
+    "desvio": 23.502035,
+    "n": 1024,
+    "descartadas": 100
+  },
+  "abs_diff": 6.740447e-08,
+  "max_abs_diff": 1.788139e-07,
+  "flash_politica_b": 6618,
+  "ram_politica_b": 312,
+  "flash_total_b": 83916,
+  "ram_total_b": 27488
+}

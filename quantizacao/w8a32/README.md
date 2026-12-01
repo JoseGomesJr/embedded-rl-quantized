@@ -34,7 +34,7 @@ Caminhos do RLtools são relativos a `rl-tools/include/rl_tools/` (fork `b32d998
 | H1 | host Python: [`quantizacao/ptq/`](../ptq/), `.venv`, pytest, `BalancerEnv`, [`sim/balancer/evaluate.py`](../../sim/balancer/evaluate.py) | Dev A: quantização e emissão. Dev B: V3/V4 chamando o RLtools via `CheckpointPolicy` |
 | H2 | host C++: [`host-selftest/`](../../host-selftest/) e os testes do kernel, com `DefaultCPU` e `-DHOST_ARM_OPT` | kernel e self-test sem placa |
 | Z1 | `native_sim/native/64` com a [`app/`](../../app/) | o firmware compila e acerta |
-| Z2 | MiniSTM32H743 a 480 MHz, mesma `app/` | mesmo resultado no M7, ciclos, memória |
+| Z2 | MiniSTM32H743 a 480 MHz ou ESP32-S3 DevKitC-1U a 240 MHz, mesma `app/` | mesmo resultado na placa, ciclos, memória |
 
 ## Labels
 
@@ -88,7 +88,7 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 **Depende:** #3.
 
 ### #5 Entrega da política W8A32 — `dev-a` `quantizacao` `marco` (S2)
-- [ ] o artefato `w8a32_b8_row` + o kernel compilam no fluxo do Dev B (`policy_lib.cpp` e `app/` com `POLICY_W8A32`)
+- [x] o artefato `w8a32_b8_row` + o kernel compilam no fluxo do Dev B (`policy_lib.cpp` e `app/` com `POLICY_W8A32`)
 
 **Depende:** #2, #4, #7.
 
@@ -98,10 +98,10 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 
 ### #6 Avaliação de controle, genérica, com a linha de base float — `dev-b` `validacao`
 `quantizacao/validacao/controle.py`: recebe um artefato de política e devolve as métricas.
-- [ ] V4: `evaluate.evaluate` com `CheckpointPolicy(..., arm_opt=True)` (as mesmas flags do firmware), 100 episódios, seeds 10000–10099: sucesso, retorno, RMS θ, \|x\| final, \|a\| médio
-- [ ] V3: guarda as obs desses rollouts e compara a ação do artefato com a do float nas mesmas obs: \|Δa\| médio, máximo, P99
-- [ ] saída em JSON + linha na tabela do `quantizacao/RESULTADOS.md`
-- [ ] float: rodar e registrar (esperado ≈ 0,88 / 854,5); rodar duas vezes e conferir que o resultado se repete
+- [x] V4: `evaluate.evaluate` com `CheckpointPolicy(..., arm_opt=True)` (as mesmas flags do firmware), 100 episódios, seeds 10000–10099: sucesso, retorno, RMS θ, \|x\| final, \|a\| médio
+- [x] V3: guarda as obs desses rollouts e compara a ação do artefato com a do float nas mesmas obs: \|Δa\| médio, máximo, P99
+- [x] saída em JSON + linha na tabela do `quantizacao/RESULTADOS.md`
+- [x] float: rodar e registrar (esperado ≈ 0,98 / 945,9); rodar duas vezes e conferir que o resultado se repete
 
 **Depende:** #1.
 
@@ -114,38 +114,48 @@ Definido em [`CONTRATO.md`](../CONTRATO.md) e encaminhado ao Dev B.
 
 ### #8 Impacto no controle do W8A32 — `dev-b` `validacao` `marco` (S3)
 Feito sobre as variantes `_deq` do #2: é exato e não depende do kernel.
-- [ ] #6 nos 3 artefatos `deq_b8_{row,tensor}` e `deq_b8_row_gptq`
-- [ ] tabela no `RESULTADOS.md`: o impacto de cada variante, e o que o `gptq_bc` muda em relação ao `max`
+- [x] #6 nos 3 artefatos `deq_b8_{row,tensor}` e `deq_b8_row_gptq`
+- [x] tabela no `RESULTADOS.md`: o impacto de cada variante, e o que o `gptq_bc` muda em relação ao `max`
 
 **Aceite S3:** `deq_b8_row` com Δsucesso ≤ 2 p.p. e Δretorno ≤ 2 % contra o float (piso de
 ruído 1 p.p.; entre 1 e 2 p.p., rodar 300 episódios). **Depende:** #2, #6.
 
 ### #9 Self-test genérico (V5) — `dev-b` `validacao` `alvo`
-- [ ] `app/src/policy.cpp` e `host-selftest/main.cpp` escolhem o artefato pelo diretório (`POLICY_ARTIFACT`, [contrato §7](../CONTRATO.md#7-como-o-ambiente-consome-um-artefato)); mesmo `rlt::evaluate`, mesmo device
-- [ ] float: PASS em H2, Z1 e Z2
+- [x] `app/src/policy.cpp` e `host-selftest/main.cpp` escolhem o artefato pelo diretório (`POLICY_ARTIFACT`, [contrato §7](../CONTRATO.md#7-como-o-ambiente-consome-um-artefato)); mesmo `rlt::evaluate`, mesmo device
+- [x] float: PASS em H2, Z1 e Z2 (Z2: ESP32-S3; STM32 ainda não rodada)
 
 **Aceite:** média de \|Δ\| < 1e-5 contra a referência do #7. **Depende:** #7.
 
 ### #10 Desempenho no alvo: ciclos, jitter e memória — `dev-b` `validacao` `alvo`
+Escolha a placa do Z2 e siga os requisitos dela; os comuns valem para as duas.
+
+**Se STM32 (MiniSTM32H743):**
 - [ ] harness: `CONFIG_TIMING_FUNCTIONS`, DWT, IRQs desligadas, N ≥ 1000 execuções quentes, descarte do aquecimento; mediana, mínimo, máximo, P99 e jitter no relatório
 - [ ] `app/boards/mini_stm32h743.overlay` com o PLL a 480 MHz (molde `zephyr/boards/st/nucleo_h743zi/nucleo_h743zi.dts`); conferir a revisão do silício; imprimir `sys_clock_hw_cycles_per_sec()`
-- [ ] Flash/RAM com `rom_report`/`ram_report`, isolando os símbolos da política
-- [ ] float: coluna completa no `RESULTADOS.md`
-- [ ] na leitura, considerar que em modelo pequeno o kernel pesa pouco no total (TFLite Micro, David et al., MLSys 2021, §5.2: CMSIS-NN dá > 4× num modelo de visão e só 25 % no Hotword); como no TFLM, reportar ciclos sem a inicialização
 
-**Aceite:** Z2 mostra 480 MHz. Se o overlay não fechar, medir a 240 MHz e reportar em ciclos.
-**Depende:** #9.
+**Se ESP32-S3 (DevKitC-1U):**
+- [x] harness: `CONFIG_TIMING_FUNCTIONS`, CCOUNT, IRQs desligadas, N ≥ 1000 execuções quentes, descarte do aquecimento; mediana, mínimo, máximo, P99 e jitter no relatório
+- [x] clock a 240 MHz (padrão da placa, sem overlay de PLL); conferir a revisão do silício; imprimir `sys_clock_hw_cycles_per_sec()`
+- [x] `CONFIG_FPU` ligado só para esta placa; repetir o self-test do #9 antes de medir
+
+**Comuns:**
+- [x] Flash/RAM com `rom_report`/`ram_report`, isolando os símbolos da política
+- [x] float: coluna completa no `RESULTADOS.md`
+- [x] na leitura, considerar que em modelo pequeno o kernel pesa pouco no total (TFLite Micro, David et al., MLSys 2021, §5.2: CMSIS-NN dá > 4× num modelo de visão e só 25 % no Hotword); como no TFLM, reportar ciclos sem a inicialização
+
+**Aceite:** se STM32, Z2 mostra 480 MHz; se o overlay não fechar, medir a 240 MHz e reportar em ciclos.
+Se ESP32-S3, Z2 mostra 240 MHz. **Depende:** #9.
 
 ### #11 Mesmo fluxo na política W8A32 — `dev-b` `validacao`
-- [ ] #6 com o kernel real (`w8a32_b8_row` e `w8a32_b8_row_gptq`): mesma taxa de sucesso do `deq` do mesmo método e retorno dentro de 0,5 %
-- [ ] #7 (referência), #9 (self-test em H2, Z1 e Z2) e #10 (ciclos, jitter e memória)
+- [x] #6 com o kernel real (`w8a32_b8_row` e `w8a32_b8_row_gptq`): mesma taxa de sucesso do `deq` do mesmo método e retorno dentro de 0,5 %
+- [x] #7 (referência), #9 (self-test em H2, Z1 e Z2) e #10 (ciclos, jitter e memória) (Z2: ESP32-S3)
 
 **Depende:** #5, #8, #9, #10.
 
 ---
 
 ### #12 Tabela de impactos — `ambos` `marco` (S4)
-- [ ] `RESULTADOS.md`: float × W8A32 em controle (#8, #11), latência/jitter (#10, #11) e memória (#10, #11), com o método (clock, N, descarte, seeds, flags)
+- [x] `RESULTADOS.md`: float × W8A32 em controle (#8, #11), latência/jitter (#10, #11) e memória (#10, #11), com o método (clock, N, descarte, seeds, flags)
 
 **Depende:** #11.
 

@@ -1,4 +1,4 @@
-# Manifest west do embedded-rl-quantized: traz só o Zephyr (com cmsis, cmsis_6 e hal_stm32).
+# Manifest west do embedded-rl-quantized: traz só o Zephyr (com cmsis, cmsis_6, hal_espressif e hal_stm32).
 # O RLtools NÃO entra aqui: é submódulo git em rl-tools/ (git clone --recursive).
 manifest:
   remotes:
@@ -10,10 +10,11 @@ manifest:
       remote: zephyrproject
       revision: 434233e9751e7cca7bea82047e812bca607722d3
       import:
-        # Só o necessário para STM32H7 (mini_stm32h743) e native_sim.
+        # Só o necessário para STM32H7 (mini_stm32h743), ESP32-S3 (esp32s3_devkitc) e native_sim.
         name-allowlist:
           - cmsis
           - cmsis_6
+          - hal_espressif
           - hal_stm32
 
   self:

@@ -15,6 +15,15 @@ target_sources(app PRIVATE
   src/main.c
   src/policy.cpp
 )
+target_sources_ifdef(CONFIG_TIMING_FUNCTIONS app PRIVATE src/bench.c)
+
+set(POLICY_ARTIFACT ${CMAKE_CURRENT_LIST_DIR}/../quantizacao/artefatos/float CACHE PATH "diretório do artefato de política")
+target_include_directories(app PRIVATE ${POLICY_ARTIFACT})
+file(READ ${POLICY_ARTIFACT}/artefato.json POLICY_MANIFEST)
+string(JSON POLICY_DEFINE GET ${POLICY_MANIFEST} define)
+if(POLICY_DEFINE)
+  target_compile_definitions(app PRIVATE ${POLICY_DEFINE})
+endif()
 
 # Rede de segurança: remove as sobrecargas de malloc dos containers dinâmicos do
 # RLtools. Com DYNAMIC_ALLOCATION=false nos specs nada deveria alocar; com este

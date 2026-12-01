@@ -76,9 +76,9 @@ limiar de aceite (`1e-5`) é de **29×**.
 
 ```bash
 cd embedded-rl-quantized   # raiz do repositório
-g++ -std=c++17 -O3                      -I rl-tools/include host-selftest/main.cpp -o hs
-g++ -std=c++17 -O3 -ffast-math          -I rl-tools/include host-selftest/main.cpp -o hs_fastmath
-g++ -std=c++17 -O3 -ffast-math -DHOST_ARM_OPT -I rl-tools/include host-selftest/main.cpp -o hs_armopt
+g++ -std=c++17 -O3                      -I rl-tools/include -I quantizacao/artefatos/float host-selftest/main.cpp -o hs
+g++ -std=c++17 -O3 -ffast-math          -I rl-tools/include -I quantizacao/artefatos/float host-selftest/main.cpp -o hs_fastmath
+g++ -std=c++17 -O3 -ffast-math -DHOST_ARM_OPT -I rl-tools/include -I quantizacao/artefatos/float host-selftest/main.cpp -o hs_armopt
 ```
 
 `-DHOST_ARM_OPT` troca a camada densa pela mesma do firmware (`devices::arm::OPT` +
