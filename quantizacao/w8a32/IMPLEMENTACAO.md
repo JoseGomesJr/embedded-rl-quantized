@@ -11,6 +11,10 @@ Caminhos do RLtools são relativos a `rl-tools/include/rl_tools/`.
 > passou a ser a **`td3_s1_40k`**, e os artefatos foram regerados (seção
 > [Troca da política de origem](#troca-da-política-de-origem-td3_s0--td3_s1_40k), no fim). O código e
 > a teoria não mudam; os números de cada seção são os da `td3_s0`.
+>
+> **Alvo.** As seções até Z1 tinham a MiniSTM32H743 (Cortex-M7) como alvo, e a análise de
+> instruções da Fase 3b é do M7. Em 09/12/2026 o alvo principal passou a ser a **ESP32-S3** (seção
+> [Troca do alvo](#troca-do-alvo-stm32h743--esp32-s3), no fim).
 
 ## Visão geral
 
@@ -1287,6 +1291,32 @@ A estrutura do `checkpoint.h` é idêntica à da `td3_s0` (só mudam os `memory[
 ~/mestrado/.venv/bin/python quantizacao/resultados/native_sim/rodar.py
 ~/mestrado/.venv/bin/python quantizacao/resultados/deq_row_x_gptq/comparar.py
 ```
+
+---
+
+## Troca do alvo: STM32H743 → ESP32-S3
+
+### O que muda
+
+O #10 e o #11 foram medidos na ESP32-S3-DevKitC-1U (Xtensa LX7, 240 MHz, FPU de precisão simples),
+e ela passa a ser o **alvo principal** dos planos (W8A32 e W8A8). A MiniSTM32H743 ficou como alvo
+secundário, sem medição, e em 10/12/2026 o build e a board extension dela saíram do repo.
+
+### O que não muda
+
+- **Kernel, tipo e artefatos.** O device continua `arm::OPT`. Apesar do nome, o `opt.h` e o
+  `operations_w8a32.h` são laços C++ desenrolados 4×, sem intrínsecas ARM, e compilam iguais para o
+  Xtensa. A decisão 1 do `CLAUDE.md` (mesmo caminho, mesmo device, mesmo formato de laço para float e
+  W8A32) continua valendo. O `devices::esp32::*` e o `operations_esp32/dsp.h` (esp-dsp) do RLtools
+  ficam fora pelo mesmo motivo do CMSIS-NN: trocariam kernel e despacho junto com a quantização.
+- **Oráculo, referências e controle.** São do host (H1/H2) e independem da placa.
+
+### O que deixa de valer
+
+- **A tabela "O que o M7 executa" (Fase 3b)** descreve o Cortex-M7 (`ldrsb` + `vmov` + `vcvt` por
+  peso). Ela fica como registro. O equivalente no LX7 ainda não foi feito (item aberto no #10).
+- **A previsão de latência** era para o M7. Na ESP32-S3, o W8A32 levou 12 488 ciclos contra 11 086
+  do float (+12,6 %), a mesma direção prevista: sem SIMD, o int8 custa uma conversão por peso.
 
 ---
 

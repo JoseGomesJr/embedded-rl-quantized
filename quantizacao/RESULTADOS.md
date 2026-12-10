@@ -11,7 +11,7 @@
 - **Fork do RLtools:** `f6290eea2a1c`.
 - **Δ:** contra o `float` com o mesmo número de episódios. S3: Δsucesso ≥ −2 p.p. e Δretorno ≥ −2 % (piso de ruído 1 p.p.; entre 1 e 2 p.p., 300 episódios).
 - **Placa (Z2):** ESP32-S3 DevKitC-1U a 240 MHz.
-- **Ciclos (Z2):** `timing_counter_get` do Zephyr (CCOUNT no ESP32-S3, DWT no STM32) em volta de um `rlt::evaluate`, IRQs desligadas, N = 1024 execuções medidas, depois de 100 de aquecimento descartadas; valores brutos. `-O3 -ffast-math`.
+- **Ciclos (Z2):** `timing_counter_get` do Zephyr (CCOUNT no ESP32-S3) em volta de um `rlt::evaluate`, IRQs desligadas, N = 1024 execuções medidas, depois de 100 de aquecimento descartadas; valores brutos. `-O3 -ffast-math`.
 - **Memória (Z2):** *política* = pesos, escalas, bias, código da inferência e buffers (sem o gabarito, o self-test e a `tanhf` da libc); *total* = `rom_report`/`ram_report`, sem as seções `*dummy` do ESP32.
 
 ### Controle (host, V4 + V3) — 100 episódios, seeds 10000+

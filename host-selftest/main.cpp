@@ -1,28 +1,5 @@
 /*
- * Verificador de host da MESMA política que está gravada na MiniSTM32H743.
- *
- * Inclui o checkpoint.h e o reference.h do diretório do artefato, passado
- * com -I -- o mesmo diretório do POLICY_ARTIFACT do firmware.
- * É isso que torna a comparação host<->alvo válida.
- *
- * Política: ator TD3 do robô balancer (sim/balancer, namespace `policy`,
- * sequential(mlp, td3_sampling)). O par de referência são N observações reais
- * de um episódio do BalancerEnv e as ações que a política deu no treino.
- * Mesmos includes de app/src/policy.cpp, trocando o device ARM
- * pelo de CPU.
- *
- *   A=quantizacao/artefatos/float      (e -D<define> do artefato.json, se houver)
- *   g++ -std=c++17 -O3 -I rl-tools/include -I $A host-selftest/main.cpp -o hs
- *   g++ -std=c++17 -O3 -ffast-math -I rl-tools/include -I $A ... -o hs_fastmath
- *   g++ -std=c++17 -O3 -ffast-math -DHOST_ARM_OPT -I rl-tools/include -I $A ... -o hs_armopt
- *
- * -DHOST_ARM_OPT troca a camada densa pela mesma que o firmware usa
- * (devices::arm::OPT + operations_arm/opt.h). Esse kernel é aritmética de
- * ponteiro portável, então compila em x86-64: rodando as duas variantes com as
- * mesmas flags, a única diferença que sobra em relação ao alvo é a ISA.
- *
- * Além da média e do máximo que o firmware imprime, este binário reporta o
- * erro relativo em ULP de float32 e o par em que o máximo ocorre.
+ * Verificador de host da MESMA política que está gravada na placa (ESP32-S3).
  */
 
 #ifdef HOST_ARM_OPT

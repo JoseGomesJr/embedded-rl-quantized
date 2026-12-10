@@ -4,10 +4,6 @@ cmake_minimum_required(VERSION 3.20.0)
 # preciso passar -DZEPHYR_EXTRA_MODULES nem exportar variável de ambiente.
 list(APPEND ZEPHYR_EXTRA_MODULES ${CMAKE_CURRENT_LIST_DIR}/../rltools-module)
 
-# Board root da extensão da MiniSTM32H743 (boards/weact/mini_stm32h743), que
-# acrescenta o runner openocd/ST-Link sem tocar na árvore do Zephyr.
-list(APPEND BOARD_ROOT ${CMAKE_CURRENT_LIST_DIR}/..)
-
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(rl_policy_selftest)
 

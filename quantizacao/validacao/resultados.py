@@ -109,7 +109,7 @@ class RESULTS_CREATOR:
         self.add_line("- **Δ:** contra o `float` com o mesmo número de episódios. S3: Δsucesso ≥ −2 p.p. e Δretorno ≥ −2 % "
                       "(piso de ruído 1 p.p.; entre 1 e 2 p.p., 300 episódios).")
         self.add_line("- **Placa (Z2):** ESP32-S3 DevKitC-1U a 240 MHz.")
-        self.add_line("- **Ciclos (Z2):** `timing_counter_get` do Zephyr (CCOUNT no ESP32-S3, DWT no STM32) em volta de um "
+        self.add_line("- **Ciclos (Z2):** `timing_counter_get` do Zephyr (CCOUNT no ESP32-S3) em volta de um "
                       "`rlt::evaluate`, IRQs desligadas, N = 1024 execuções medidas, depois de 100 de aquecimento "
                       "descartadas; valores brutos. `-O3 -ffast-math`.")
         self.add_line("- **Memória (Z2):** *política* = pesos, escalas, bias, código da inferência e buffers (sem o gabarito, "

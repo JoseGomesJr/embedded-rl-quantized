@@ -6,7 +6,8 @@ Contexto para quem (humano ou Claude) for trabalhar neste repo. Responder e docu
 ## O que é
 
 Parte de quantização de um mestrado. Uma política TD3, treinada com o RLtools, roda num
-STM32H743 (WeAct MiniSTM32H743, Cortex-M7 com FPU de dupla precisão) com Zephyr. Este repo saiu do
+**ESP32-S3** (ESP32-S3-DevKitC-1U, Xtensa LX7 a 240 MHz, FPU de precisão simples) com Zephyr. A
+STM32H743 foi o alvo inicial, mas saiu do repo; planos e medições são só na ESP32-S3. Este repo saiu do
 [embedded-rl](https://github.com/JoseGomesJr/embedded-rl), que continua com o resto: troca A/B de
 pesos, transporte e o exemplo PPO.
 
@@ -21,8 +22,8 @@ RLtools**. O W8A8 é trabalho futuro.
 | [`quantizacao/w8a32/README.md`](quantizacao/w8a32/README.md) | **plano operacional**: atividades #1–#12, Dev A × Dev B |
 | [`quantizacao/w8a32/IMPLEMENTACAO.md`](quantizacao/w8a32/IMPLEMENTACAO.md) | **diário técnico**: por tarefa, a teoria, o que foi feito e como conferir |
 | [`quantizacao/CONTRATO.md`](quantizacao/CONTRATO.md) | o que o Dev A entrega e o Dev B consome: artefatos, formato do header, critérios. **Fonte de verdade** para ids, nomes e limiares |
-| [`quantizacao/w8a8/`](quantizacao/w8a8/) | W8A8 (futuro) e `ESFORCO.md` (por que o W8A32 veio antes) |
-| `quantizacao/README.md`, `KERNEL-PROPRIO.md`, `ATIVIDADES-*.md` | estudos anteriores (o caminho CMSIS-NN foi **abandonado**; servem só de referência) |
+| [`quantizacao/RESULTADOS.md`](quantizacao/RESULTADOS.md) | resultados medidos, regerado pelo `validacao/resultados.py` |
+| [`quantizacao/apresentacao/`](quantizacao/apresentacao/README.md) | slides em Typst e a teoria dos algoritmos (max, GPTQ, bias correction), com as citações conferidas |
 
 ## Decisões já tomadas (não reabrir sem motivo novo)
 
@@ -33,9 +34,8 @@ RLtools**. O W8A8 é trabalho futuro.
 2. **O "suporte a CMSIS" do RLtools não serve.** Só existe `nn/layers/dense/operations_arm/dsp.h`
    (CMSIS-DSP **f32**), que nem compila na API atual (`LAYER_SPEC::T` e `ROW_PITCH` não existem mais).
    Não há CMSIS-NN nem tipo inteiro no RLtools.
-3. **W8A32 antes do W8A8.** No Dev A, o W8A32 sai por ≈ 5–9 h e o W8A8 por ≈ 18–31 h. A
-   infraestrutura (capability, tipo por categoria, overloads, emissor, ambiente de validação) é
-   reaproveitada no W8A8.
+3. **W8A32 antes do W8A8.** O W8A32 custa bem menos, e a infraestrutura (capability, tipo por
+   categoria, overloads, emissor, ambiente de validação) é reaproveitada no W8A8, que é trabalho futuro.
 4. **Divisão:** o Dev A quantiza (emissor em Python + tipo e kernel no fork). O Dev B monta o
    ambiente que mede o impacto de **qualquer** artefato: começa pela política float e depois roda o
    mesmo fluxo nas quantizadas.
@@ -43,23 +43,28 @@ RLtools**. O W8A8 é trabalho futuro.
    fechada roda o **kernel real** do RLtools via `CheckpointPolicy` (ctypes).
 6. **Artefato `deq`:** um checkpoint float com W = s·q. Mede o impacto no controle **antes** do
    kernel existir e é o **oráculo** do kernel W8A32 (max |Δ| ≤ 1e-5).
-7. **Escopo fora:** CMSIS-NN, SIMD (`SMLAD`), QAT, persistência/conversor em C++ no RLtools, troca
-   A/B quantizada, medição por camada e com cache fria.
+7. **Escopo fora:** CMSIS-NN, esp-dsp, SIMD (`SMLAD` no M7, instruções PIE da ESP32-S3), QAT,
+   persistência/conversor em C++ no RLtools, troca A/B quantizada, medição por camada e com cache fria.
+8. **Alvo: ESP32-S3** (no lugar da STM32H743). O device continua `arm::OPT`: apesar do
+   nome, o `opt.h` e o `operations_w8a32.h` são laços C++ portáveis, sem intrínsecas ARM, e rodam
+   iguais no Xtensa. O `devices::esp32::*` e o `nn/layers/dense/operations_esp32/dsp.h` (esp-dsp) do
+   RLtools ficam fora pelo mesmo motivo da decisão 1: trocariam kernel e despacho junto com a
+   quantização.
 
 ## Layout
 
 ```
 embedded-rl-quantized/       (manifest west; topdir = diretório pai)
-├── rl-tools/                SUBMÓDULO: fork JoseGomesJr/rl-tools @ b32d9985
+├── rl-tools/                SUBMÓDULO: fork JoseGomesJr/rl-tools @ f6290eea
 ├── quantizacao/             plano, contrato, ptq/ (weights.py: lê checkpoint.h e faz o forward float;
-│                            w8a32.py: quantiza e emite os artefatos), artefatos/<id>/
+│                            w8a32.py: quantiza e emite os artefatos), artefatos/<id>/, validacao/,
+│                            resultados/, apresentacao/ (slides Typst + README com a teoria)
 ├── sim/balancer/            BalancerEnv, evaluate.py (CheckpointPolicy), train_td3.py, tools/policy_lib.cpp
-│   └── out/td3_s0/          run de origem (checkpoint.h, reference.h, eval.json)
-├── app/                     firmware Zephyr = bancada de teste (self-test; harness de ciclos virá no #10)
+│   └── out/td3_s0/          run antiga (a de origem atual, td3_s1_40k, está em app/src/checkpoint.h)
+├── app/                     firmware Zephyr = bancada de teste (self-test + ciclos em bench.c)
+│   └── boards/              esp32s3_devkitc_esp32s3_procpu.{conf,overlay}
 ├── host-selftest/           mesmo self-test em x86
-├── rltools-module/          módulo Zephyr que expõe rl-tools/include (caminho ../rl-tools)
-├── boards/weact/            board extension (runner openocd)
-└── docs/                    herdadas do embedded-rl (06 Zephyr, 07 desempenho, 08 validação, 10 quantização)
+└── rltools-module/          módulo Zephyr que expõe rl-tools/include (caminho ../rl-tools)
 ```
 
 Artefatos de política (contrato §2): `quantizacao/artefatos/<id>/{checkpoint.h, artefato.json, reference.h}`,
@@ -79,22 +84,29 @@ cd sim/balancer && python evaluate.py --controller td3 --checkpoint out/td3_s0/c
 g++ -std=c++17 -O3 -I rl-tools/include -I quantizacao/artefatos/float host-selftest/main.cpp -o /tmp/hs && /tmp/hs
 #   variantes: -ffast-math; -ffast-math -DHOST_ARM_OPT (kernel opt.h do firmware em x86)
 
-# Zephyr (do topdir do west; ex.: ~/mestrado, que tem o Zephyr na mesma revisão)
+# Zephyr (do topdir do west, que tem o Zephyr na revisão do west.yml)
 west build -b native_sim/native/64 embedded-rl-quantized/app -d build/ns64 && build/ns64/zephyr/zephyr.exe --stop_at=4
-west build -b mini_stm32h743 embedded-rl-quantized/app -d build/stm32 && west flash -d build/stm32
-west build -d build/stm32 -t rom_report   # e ram_report
+west build -b esp32s3_devkitc/esp32s3/procpu embedded-rl-quantized/app -d build/esp32s3 \
+    -- -DPOLICY_ARTIFACT=$PWD/embedded-rl-quantized/quantizacao/artefatos/<id>
+west flash -d build/esp32s3
+west build -d build/esp32s3 -t rom_report && west build -d build/esp32s3 -t ram_report
+python embedded-rl-quantized/quantizacao/validacao/alvo.py embedded-rl-quantized/quantizacao/artefatos/<id> \
+    --build build/esp32s3 --log <serial.log>        # grava resultados/<id>.z2.json e regera o RESULTADOS.md
 ```
 
 ## Armadilhas conhecidas
 
 - **`ninja` não está no PATH do sistema** nesta máquina; ele está em `~/mestrado/embedded-rl/.venv/bin`. Use esse venv ou ponha esse diretório no PATH antes do `west build`.
 - **`native_sim` de 32 bits falha** (faltam os headers multilib do gcc, `bits/libc-header-start.h`). Use `native_sim/native/64`.
-- **Flash na placa:**
-  - J-Link e ST-Link conectam o DAP, mas não o núcleo (`PARTNO 0x0` / "Can not attach to CPU") enquanto o firmware antigo roda.
-  - Solução: segurar **BOOT0**, apertar **RST**, soltar e só então rodar o `west flash -r openocd` (ou `-r jlink`, ou `-r dfu-util` pela USB).
-  - O NRST não está ligado ao probe.
-- **Clock:** a placa roda a 480 MHz, mas o DTS do Zephyr configura **240 MHz**. A medição de ciclos precisa de `app/boards/mini_stm32h743.overlay` (molde `zephyr/boards/st/nucleo_h743zi/nucleo_h743zi.dts`). Não há TCM habilitada no DTS.
-- **Console** USB CDC ACM: a enumeração leva ~2 s, então o `main.c` espera e repete o relatório.
+- **ESP32-S3:**
+  - O board target é `esp32s3_devkitc/esp32s3/procpu`; os arquivos em `app/boards/` levam esse nome com `_` no lugar de `/`.
+  - O `CONFIG_FPU` e o `CONFIG_TIMING_FUNCTIONS` ligam só nesta placa (`app/boards/esp32s3_devkitc_esp32s3_procpu.conf`).
+  - **Console:** o overlay põe o console no `usb_serial` (USB Serial/JTAG), ou seja, na porta USB nativa da DevKitC, que aparece como `/dev/ttyACM0`. O `main.c` espera 3 s e repete o relatório.
+  - **Clock:** 240 MHz, o padrão da placa, sem overlay. Os ciclos vêm do CCOUNT, pelo `timing_counter_get`.
+  - **FPU só de precisão simples:** qualquer `double` no caminho quente vira emulação em software. A política é toda em `float`.
+  - **Pesos em flash externa:** `.rodata` e `.text` rodam da flash SPI pelo cache. A medição é com o cache quente (descarte de 100); cache fria está fora do escopo.
+  - **Memória:** o `alvo.py` descarta as seções `*dummy` do ESP32, que reservam endereço mas não ocupam memória.
+  - Se o `west flash` não entrar no bootloader: segurar **BOOT**, apertar **RST** e soltar.
 - **`app/src/policy.cpp` compila com `-O3 -ffast-math`.** Referências geradas no host devem usar as mesmas flags (`CheckpointPolicy(..., arm_opt=True)` = `-ffast-math -DHOST_ARM_OPT`).
 - **FAST_TANH ≠ tanh:** as camadas ocultas usam a Padé com clamp ±3 (`math/operations_generic.h:246-251`). Em Python, use `weights.fast_tanh`, nunca `np.tanh`.
 - **Checkpoint do pip:** o `train_td3.py` aplica um `fix_checkpoint` por causa de um bug em `nn/layers/td3_sampling/persist_code.h:36` (emite `float` onde espera uma TYPE_POLICY).
@@ -114,21 +126,22 @@ west build -d build/stm32 -t rom_report   # e ram_report
 - **Persistência:** o `get_type_string` não aceita `signed char`/`int8_t`, e o `data_ss << int8` imprime caractere. Por isso o emissor é em Python, por transformação de texto do `checkpoint.h`.
 - **Mudanças no fork:** devem ir numa branch própria (por exemplo `quantized`) no `JoseGomesJr/rl-tools`, e o submódulo deste repo passa a apontar para ela. Não mexer no `main` do fork.
 
-## Linhas de base medidas (política float `td3_s0`)
+## Linhas de base medidas (política de origem `td3_s1_40k`)
 
-| Onde | Resultado |
-|---|---|
-| Placa (240 MHz, 15/11/2026) | self-test PASS, abs_diff 3,7e-7, max 1,06e-6 |
-| native_sim/64 | PASS, abs_diff 5,5e-7 |
-| host-selftest | PASS, abs_diff 4,2e-7 (≈ 17 ULP), max 2,3e-6 |
-| V4 float, 100 episódios, seeds 10000+ | NumPy 0,88 / 854,5; fork 0,87 / 853,6. **Piso de ruído:** 1 p.p. de sucesso e 0,11 % de retorno |
+| Onde | float | `w8a32_b8_row` |
+|---|---|---|
+| ESP32-S3, 240 MHz (Z2) | self-test PASS, abs_diff 6,7e-8, max 1,8e-7; 11 086 ciclos (46,2 µs) | PASS, 9,0e-8; 12 488 ciclos (52,0 µs, +12,6 %) |
+| ESP32-S3, flash da política | 6618 B | 3261 B (−50,7 %) |
+| native_sim/64 | PASS, abs_diff 3,2e-8 | PASS, 0 |
+| host-selftest (`-O3`) | PASS, abs_diff 7,5e-8 | — |
+| V4, 100 episódios, seeds 10000+ | 0,98 / 945,9 | 0,98 / 944,6. **Piso de ruído:** 1 p.p. de sucesso |
 
-Parâmetros: 1312 pesos + 65 bias = 5508 B em float → ≈ 1832 B em W8A32. Expectativa de latência no M7
-sem SIMD: W8A32 igual ou pior que float (`LDRSB` + `VCVT` antes da FMA). Isso também é resultado.
+Parâmetros: 1312 pesos + 65 bias = 5508 B em float → ≈ 1832 B em W8A32. Sem SIMD, o W8A32 é mais
+lento que o float (carga do int8 + conversão para float antes da FMA). Isso também é resultado.
 
 ## Convenções
 
 - **Planos e READMEs de atividades:** formato de issue do GitHub (título, labels, checklist, aceite, dependências). **Sem horas nem datas** no README de atividades; estimativas ficam em documentos à parte.
-- **Seeds:** avaliação 10000+, referência 20000, calibração (`gptq_bc` do W8A32 e W8A8) 30000+. Nunca misturar.
+- **Seeds:** avaliação 10000+, referência 20000, calibração (`gptq_bc`) 30000+. Nunca misturar.
 - **Mudanças no contrato:** precisam ser avisadas ao outro dev e obrigam a regerar os artefatos e referências afetados.
 - **Prazo da etapa:** 09/12/2026, com dois devs.
