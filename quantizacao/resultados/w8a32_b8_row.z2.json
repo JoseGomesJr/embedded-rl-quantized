@@ -1,0 +1,19 @@
+{
+  "id": "w8a32_b8_row",
+  "clock_hz": 240000000,
+  "ciclos": {
+    "mediana": 12488,
+    "min": 12465,
+    "max": 12514,
+    "p99": 12512,
+    "desvio": 23.502035,
+    "n": 1024,
+    "descartadas": 100
+  },
+  "abs_diff": 8.946517e-08,
+  "max_abs_diff": 2.384186e-07,
+  "flash_politica_b": 3261,
+  "ram_politica_b": 312,
+  "flash_total_b": 80564,
+  "ram_total_b": 27488
+}

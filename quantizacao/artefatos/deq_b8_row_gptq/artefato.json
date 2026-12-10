@@ -1,0 +1,25 @@
+{
+  "id": "deq_b8_row_gptq",
+  "tipo": "deq",
+  "define": null,
+  "origem": {
+    "run": "td3_s1_40k",
+    "sha1": "b574e1fe797d"
+  },
+  "quantizacao": {
+    "bits": 8,
+    "granularidade": "row",
+    "metodo": "gptq_bc"
+  },
+  "calibracao": {
+    "seed0": 30000,
+    "episodios": 10
+  },
+  "bytes_parametros": 5508,
+  "erro_pesos": {
+    "max_abs": 0.012286024168133736,
+    "max_rel_escala": 2.0428700011873437
+  },
+  "gerado_por": "quantizacao/ptq/w8a32.py",
+  "rltools_fork": null
+}

@@ -79,15 +79,19 @@ def fix_checkpoint(code: str) -> str:
     return code.replace(TD3_SAMPLING_BAD, TD3_SAMPLING_FIX)
 
 
-def write_reference(path, policy_fn, seed, run, rltools_version, n=32):
-    """Grava observações reais de um episódio (controlado pela própria política) e as ações."""
+def write_reference(path, policy_fn, seed, run, rltools_version, n=32, action_fn=None, artifact=None):
+    """Grava observações reais de um episódio (controlado por policy_fn) e as ações.
+    Com action_fn, as ações gravadas são as dela nas mesmas obs.
+    Com artifact, grava também o id do artefato.
+    """
     env = make()
     obs, _ = env.reset(seed=seed)
     xs, ys = [], []
     for _ in range(n):
         a = policy_fn(obs)
         xs.append(np.asarray(obs, np.float32))
-        ys.append(np.asarray(a, np.float32).reshape(-1))
+        y = a if action_fn is None else action_fn(obs)
+        ys.append(np.asarray(y, np.float32).reshape(-1))
         obs, _, term, trunc, _ = env.step(a)
         if term or trunc:
             obs, _ = env.reset()
@@ -99,6 +103,8 @@ def write_reference(path, policy_fn, seed, run, rltools_version, n=32):
         f.write("#pragma once\n\nnamespace balancer_reference {\n")
         f.write(f'inline constexpr char run[] = "{run}";\n')
         f.write(f'inline constexpr char rltools_version[] = "{rltools_version}";\n')
+        if artifact is not None:
+            f.write(f'inline constexpr char artifact[] = "{artifact}";\n')
         f.write(f"constexpr unsigned N = {X.shape[0]};\n")
         f.write(f"constexpr unsigned OBS_DIM = {X.shape[1]};\n")
         f.write(f"constexpr unsigned ACTION_DIM = {Y.shape[1]};\n")

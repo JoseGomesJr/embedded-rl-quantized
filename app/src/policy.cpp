@@ -4,7 +4,7 @@
  * Este é o único arquivo do projeto que inclui o RLtools. Ele expõe a ABI C
  * declarada em policy.h.
  *
- * Política: ator TD3 do robô balancer (sim/balancer, run td3_s0), modelo
+ * Política: ator TD3 do robô balancer (sim/balancer, run td3_s1_40k), modelo
  * sequential(mlp 8 -> 32 -> 32 -> 1, td3_sampling). Não há camada standardize:
  * a escala da observação é fixa e fica a cargo de quem monta a observação
  * (sim/balancer/balancer/interface.py).
@@ -26,7 +26,11 @@
  * sobrecarga de Matrix -- que é justamente esta. Ou seja: incluir opt.h
  * realmente troca a implementação usada.
  */
+#ifdef POLICY_W8A32
+#include <rl_tools/nn/layers/dense/operations_w8a32.h>
+#else
 #include <rl_tools/nn/layers/dense/operations_arm/opt.h>
+#endif
 
 /* Demais camadas do ator TD3. */
 #include <rl_tools/nn/layers/td3_sampling/operations_generic.h>
@@ -39,9 +43,9 @@
 #endif
 
 /* Política treinada: tipos e pesos como constexpr (vai para .rodata/Flash). */
-#include "checkpoint.h"
+#include <checkpoint.h>
 /* Pares observação -> ação de referência, da mesma run. */
-#include "reference.h"
+#include <reference.h>
 
 #include "policy.h"
 
@@ -87,6 +91,11 @@ extern "C" const char *policy_checkpoint_name(void)
 	return ref::run;
 }
 
+extern "C" const char *policy_artifact_name(void)
+{
+	return ref::artifact;
+}
+
 extern "C" const char *policy_rltools_version(void)
 {
 	return ref::rltools_version;
@@ -102,6 +111,20 @@ extern "C" unsigned int policy_selftest_num_values(void)
 	return ref::N * ref::ACTION_DIM;
 }
 
+extern "C" void policy_set_pair(unsigned int n)
+{
+	for (TI i = 0; i < ref::OBS_DIM; i++) {
+		rlt::set(device, input, (T)ref::input[n * ref::OBS_DIM + i], 0, 0, i);
+	}
+}
+
+extern "C" __attribute__((noinline)) void policy_evaluate(void)
+{
+	rlt::Mode<rlt::mode::Evaluation<>> mode;
+
+	rlt::evaluate(device, policy::module, input, output, buffer, rng, mode);
+}
+
 extern "C" float policy_selftest(float *max_abs_diff)
 {
 	rlt::init(device, rng, /*seed=*/0);
@@ -110,19 +133,11 @@ extern "C" float policy_selftest(float *max_abs_diff)
 	rlt::malloc(device, input);
 	rlt::malloc(device, output);
 
-	/*
-	 * Evaluation: sem ruído de exploração. Sem este modo, a td3_sampling soma
-	 * N(0, 0,1²) à ação (ver sim/balancer/tools/policy_lib.cpp).
-	 */
-	rlt::Mode<rlt::mode::Evaluation<>> mode;
-
 	T sum = 0;
 	T max_d = 0;
 	for (TI n = 0; n < ref::N; n++) {
-		for (TI i = 0; i < ref::OBS_DIM; i++) {
-			rlt::set(device, input, (T)ref::input[n * ref::OBS_DIM + i], 0, 0, i);
-		}
-		rlt::evaluate(device, policy::module, input, output, buffer, rng, mode);
+		policy_set_pair(n);
+		policy_evaluate();
 		for (TI j = 0; j < ref::ACTION_DIM; j++) {
 			T d = rlt::get(device, output, 0, 0, j) - (T)ref::output[n * ref::ACTION_DIM + j];
 			d = d < 0 ? -d : d;

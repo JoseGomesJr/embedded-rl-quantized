@@ -1,0 +1,22 @@
+{
+  "id": "deq_b8_row",
+  "tipo": "deq",
+  "define": null,
+  "origem": {
+    "run": "td3_s1_40k",
+    "sha1": "b574e1fe797d"
+  },
+  "quantizacao": {
+    "bits": 8,
+    "granularidade": "row",
+    "metodo": "max"
+  },
+  "calibracao": null,
+  "bytes_parametros": 5508,
+  "erro_pesos": {
+    "max_abs": 0.007468588650226593,
+    "max_rel_escala": 0.49950825419161876
+  },
+  "gerado_por": "quantizacao/ptq/w8a32.py",
+  "rltools_fork": null
+}

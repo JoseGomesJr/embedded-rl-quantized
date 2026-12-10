@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 APP_SRC = os.path.join(ROOT, "app", "src")
 BALANCER = os.path.join(ROOT, "sim", "balancer")
+RUN = "td3_s1_40k"  # política de origem (contrato §1): app/src/checkpoint.h = sim/balancer/out/<RUN>/
 
 N_WEIGHTS, N_BIASES = 1312, 65
 

@@ -1,34 +1,17 @@
 /*
- * Verificador de host da MESMA política que está gravada na MiniSTM32H743.
- *
- * Inclui app/src/checkpoint.h e reference.h diretamente -- não uma
- * cópia, não outro run. É isso que torna a comparação host<->alvo válida:
- * qualquer troca de política no firmware muda este teste junto.
- *
- * Política: ator TD3 do robô balancer (sim/balancer, namespace `policy`,
- * sequential(mlp, td3_sampling)). O par de referência são N observações reais
- * de um episódio do BalancerEnv e as ações que a política deu no treino.
- * Mesmos includes de app/src/policy.cpp, trocando o device ARM
- * pelo de CPU.
- *
- *   g++ -std=c++17 -O3 -I rl-tools/include host-selftest/main.cpp -o hs
- *   g++ -std=c++17 -O3 -ffast-math -I rl-tools/include ... -o hs_fastmath
- *   g++ -std=c++17 -O3 -ffast-math -DHOST_ARM_OPT -I rl-tools/include ... -o hs_armopt
- *
- * -DHOST_ARM_OPT troca a camada densa pela mesma que o firmware usa
- * (devices::arm::OPT + operations_arm/opt.h). Esse kernel é aritmética de
- * ponteiro portável, então compila em x86-64: rodando as duas variantes com as
- * mesmas flags, a única diferença que sobra em relação ao alvo é a ISA.
- *
- * Além da média e do máximo que o firmware imprime, este binário reporta o
- * erro relativo em ULP de float32 e o par em que o máximo ocorre.
+ * Verificador de host da MESMA política que está gravada na placa (ESP32-S3).
  */
 
 #ifdef HOST_ARM_OPT
 #include <rl_tools/operations/arm.h>
-#include <rl_tools/nn/layers/dense/operations_arm/opt.h>
 #else
 #include <rl_tools/operations/cpu.h>
+#endif
+#ifdef POLICY_W8A32
+#include <rl_tools/nn/layers/dense/operations_w8a32.h>
+#elif defined(HOST_ARM_OPT)
+#include <rl_tools/nn/layers/dense/operations_arm/opt.h>
+#else
 #include <rl_tools/nn/layers/dense/operations_cpu.h>
 #endif
 #include <rl_tools/nn/layers/td3_sampling/operations_generic.h>
@@ -39,8 +22,8 @@
 #define RL_TOOLS_NAMESPACE_WRAPPER
 #endif
 
-#include "../app/src/checkpoint.h"
-#include "../app/src/reference.h"
+#include <checkpoint.h>
+#include <reference.h>
 
 #include <cmath>
 #include <cstdio>

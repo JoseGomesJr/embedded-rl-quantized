@@ -22,6 +22,10 @@ unsigned int policy_output_dim(void);
 const char *policy_checkpoint_name(void);
 const char *policy_rltools_version(void);
 
+/* Id do artefato.
+ */
+const char *policy_artifact_name(void);
+
 /*
  * Self-test numérico.
  *
@@ -32,6 +36,14 @@ const char *policy_rltools_version(void);
  * src/rl/zoo/load_checkpoint_code.cpp no RLtools).
  */
 float policy_selftest(float *max_abs_diff);
+
+/*
+ * Inferência isolada, para a medição de ciclos: policy_set_pair() carrega a
+ * observação n do reference.h e policy_evaluate() roda só a política.
+ * Chamar policy_selftest() antes (ela inicializa a política).
+ */
+void policy_set_pair(unsigned int n);
+void policy_evaluate(void);
 
 /* Quantos pares de referência e quantos valores de saída eles somam. */
 unsigned int policy_selftest_num_pairs(void);

@@ -1,5 +1,6 @@
 out/*
 !out/td3_s0/
+!out/td3_s1_40k/
 __pycache__/
 .pytest_cache/
 experiments/
